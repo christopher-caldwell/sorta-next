@@ -45,7 +45,7 @@ fn site() -> axum::Router {
     let router = app::crawl(constants::SITE_ORIGIN)
         .disallow("/api/")
         .security(constants::BUSINESS.contact_email)
-        .install(router.with_state(state));
+        .mount(router.with_state(state));
     // The routes added above are not pages: `validators()` gives them the weak ETag and 304 the
     // pages get. Outside it, compression.
     router.layer(sorta_next::validators()).layer(sorta_next::compression())

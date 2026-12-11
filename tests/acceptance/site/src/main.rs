@@ -22,7 +22,7 @@ fn router() -> axum::Router {
     app::crawl("https://example.com")
         .disallow("/api/")
         .security("security@example.com")
-        .install(router)
+        .mount(router)
         .layer(sorta_next::validators())
         .layer(sorta_next::compression())
 }
