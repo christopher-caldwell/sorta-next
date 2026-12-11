@@ -4,6 +4,7 @@ version = "0.0.1"
 edition.workspace = true
 rust-version.workspace = true
 license = "MIT"
+repository.workspace = true
 documentation = "https://docs.rs/sorta-next-macros"
 description = "The #[component] attribute of sorta-next: functions as rsx! tags with checked, optional props."
 readme = "README.md"

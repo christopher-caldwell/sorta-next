@@ -4,6 +4,7 @@ version = "0.0.1"
 edition.workspace = true
 rust-version.workspace = true
 license = "MIT"
+repository.workspace = true
 documentation = "https://docs.rs/sorta-next"
 description = "A small file-routed HTML framework on axum: pages, layouts, checked rsx! components, forms as handlers, static export."
 readme = "README.md"

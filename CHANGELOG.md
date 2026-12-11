@@ -1,7 +1,7 @@
 # Changelog
 
-All crates in this repository (`sorta-next`, `sorta-next-build`, `sorta-next-macros`,
-`sorta-next-rsx`) share one version and are released together.
+All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
+`sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
 ## 0.0.1 (unreleased)
 

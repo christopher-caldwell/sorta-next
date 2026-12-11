@@ -931,6 +931,20 @@ sorta-next-build = { path = "../sorta-next/crates/sorta-next-build" }
 Cargo finds `sorta-next-rsx` and `sorta-next-macros` through those. `just acceptance` builds
 exactly such a site, outside this workspace, on every `just check`.
 
+### From the git repository
+
+A site built where the checkout is not (a Docker build, CI) can name the repository,
+<https://github.com/christopher-caldwell/sorta-next>, pinned to a commit, the same way in
+each section above:
+
+```toml
+sorta-next = { git = "https://github.com/christopher-caldwell/sorta-next", rev = "<commit>", features = ["export"] }
+sorta-next-build = { git = "https://github.com/christopher-caldwell/sorta-next", rev = "<commit>" }
+```
+
+The repository is private for now, so the build needs read access to it (for Cargo, a
+token or SSH key with `net.git-fetch-with-cli = true`).
+
 ## The rsx fork and hypertext
 
 `rsx!` and `maud!` come from `crates/sorta-next-rsx`, a fork of `hypertext-macros` 0.12.1:

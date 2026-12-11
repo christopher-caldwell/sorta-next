@@ -6,6 +6,7 @@ members = ["crates/*", "examples/*"]
 edition = "2024"
 # The oldest Rust that builds and tests every crate: `just msrv` checks it.
 rust-version = "1.88"
+repository = "https://github.com/christopher-caldwell/sorta-next"
 
 [workspace.dependencies]
 axum = "0.8"

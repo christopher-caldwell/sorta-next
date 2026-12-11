@@ -4,6 +4,7 @@ version = "0.0.1"
 edition.workspace = true
 rust-version.workspace = true
 license = "MIT"
+repository.workspace = true
 documentation = "https://docs.rs/sorta-next-rsx"
 authors = ["Vidhan Bhatt <me@vidhan.io>", "Christopher Caldwell"]
 description = "The rsx! and maud! macros of sorta-next: a fork of hypertext-macros 0.12.1 with component builders and clearer errors."

@@ -4,6 +4,7 @@ version = "0.0.1"
 edition.workspace = true
 rust-version.workspace = true
 license = "MIT"
+repository.workspace = true
 documentation = "https://docs.rs/sorta-next-build"
 description = "The build.rs half of sorta-next: the router from src/app, the hashed stylesheet and client scripts."
 readme = "README.md"

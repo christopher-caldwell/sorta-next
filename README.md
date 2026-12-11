@@ -18,6 +18,8 @@ The docs are written so an LLM can author a site and a person can review it:
 
 ## Status
 
+Source: <https://github.com/christopher-caldwell/sorta-next>.
+
 0.0.1. Used by two ported sites, but the API may change in any release before 0.1.
 Rust 1.88 or later.
 
