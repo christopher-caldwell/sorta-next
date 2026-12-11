@@ -69,3 +69,27 @@ async fn startup_pages_go_to_their_layer_not_into_the_state() {
 
     assert_eq!(testing::get(&router, "/").await.status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn fetch_request_sends_headers_so_a_page_that_negotiates_answers_as_for_a_visitor() {
+    use axum::{
+        body::Body,
+        http::{HeaderMap, Request, StatusCode, header},
+        response::IntoResponse,
+    };
+    // A fallback that answers JSON to a client that asks for it, as a site's 404 may.
+    let router = Router::new().fallback(|headers: HeaderMap| async move {
+        let json = headers.get(header::ACCEPT).is_some_and(|accept| accept == "application/json");
+        match json {
+            true => (StatusCode::NOT_FOUND, [(header::CONTENT_TYPE, "application/json")], "{\"error\":\"not found\"}")
+                .into_response(),
+            false => (StatusCode::NOT_FOUND, "not found").into_response(),
+        }
+    });
+    let plain = sorta_next::fetch(&router, "/x").await;
+    assert_eq!(plain.text(), "not found");
+    let request = Request::get("/x").header(header::ACCEPT, "application/json").body(Body::empty()).unwrap();
+    let json = sorta_next::fetch_request(&router, request).await;
+    assert_eq!((json.status, json.text().as_str()), (StatusCode::NOT_FOUND, "{\"error\":\"not found\"}"));
+    assert_eq!(json.headers[header::CONTENT_TYPE], "application/json");
+}

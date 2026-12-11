@@ -122,7 +122,7 @@ async fn prerender_marker_survives_layouts_and_changes_nothing_else() {
 async fn export_writes_html_brotli_and_gzip_of_the_rendered_page() {
     let dir = exported_site().await;
     for (path, file_dir) in [("/", dir.path().to_path_buf()), ("/docs/intro", dir.path().join("docs/intro"))] {
-        let rendered = testing::get(&site(), path).await.body;
+        let rendered = testing::get(&site(), path).await.text();
         assert!(rendered.starts_with("<!DOCTYPE html>"), "inside the layout");
         assert_eq!(fs::read_to_string(file_dir.join("index.html")).unwrap(), rendered, "{path}");
         assert_eq!(unbrotli(&fs::read(file_dir.join("index.html.br")).unwrap()), rendered, "{path}");
@@ -327,12 +327,12 @@ async fn other_methods_and_unexported_paths_reach_the_router() {
     let router = exported::serve(site(), dir.path());
     assert_eq!(testing::get(&router, "/contact").await.body, "from the file");
     let posted = testing::send(&router, request(Method::POST, "/contact", &[])).await;
-    assert_eq!((posted.status, posted.body.as_str()), (StatusCode::OK, "posted"));
+    assert_eq!((posted.status, posted.text().as_str()), (StatusCode::OK, "posted"));
     let put = testing::send(&router, request(Method::PUT, "/contact", &[])).await;
     assert_eq!(put.status, StatusCode::METHOD_NOT_ALLOWED);
 
     let dynamic = testing::get(&router, "/dynamic").await;
-    assert_eq!(dynamic.body, testing::get(&site(), "/dynamic").await.body);
+    assert_eq!(dynamic.body, testing::get(&site(), "/dynamic").await.text());
     assert_eq!(testing::get(&router, "/nope").await.status, StatusCode::NOT_FOUND);
 }
 
@@ -420,7 +420,7 @@ async fn exported_responses_are_not_compressed_again() {
 
 #[tokio::test]
 async fn dynamic_responses_are_compressed_at_quality_4_unless_told_otherwise() {
-    let rendered = testing::get(&site(), "/dynamic").await.body;
+    let rendered = testing::get(&site(), "/dynamic").await.text();
     let accept = [("accept-encoding", "br, gzip")];
     let size_at = async |layer: Router| {
         let (_, headers, body) = raw(&layer, request(Method::GET, "/dynamic", &accept)).await;
@@ -446,7 +446,7 @@ async fn dynamic_responses_are_compressed_at_quality_4_unless_told_otherwise() {
 #[tokio::test]
 async fn dynamic_responses_are_untouched_without_accept_encoding() {
     let router = site().layer(sorta_next::compression());
-    let rendered = testing::get(&site(), "/dynamic").await.body;
+    let rendered = testing::get(&site(), "/dynamic").await.text();
     for headers in [&[][..], &[("accept-encoding", "identity")][..], &[("accept-encoding", "deflate")][..]] {
         let (status, response_headers, body) = raw(&router, request(Method::GET, "/dynamic", headers)).await;
         assert_eq!(status, StatusCode::OK);

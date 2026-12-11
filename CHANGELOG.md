@@ -16,6 +16,11 @@ Breaking changes are listed in MIGRATING.md, "Upgrading from 0.0.1 to 0.1.0".
   in CONVENTIONS). `compression_level(quality)` picks another from 0 to 11. One layer is
   enough over the pages and a `ServeDir` in front of them (tested: precompressed files, ranges,
   video and fonts are left alone).
+- `fetch_request(router, request)`: `fetch` for a request with headers, so a startup page that
+  negotiates on `Accept` answers as for a visitor.
+- **Breaking:** `Fetched` and `sorta_next::testing`'s answer are one type, `Fetched` (the body
+  is `Bytes`; `.text()` is the body as a `String`). `testing::Rendered` is gone: `get`,
+  `post_form` and `send` return `Fetched`, with `extensions` too.
 
 ## 0.0.1 (2026-12-11)
 

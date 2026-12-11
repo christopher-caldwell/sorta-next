@@ -103,7 +103,10 @@ async fn only_200_pages_without_an_etag_of_their_own_are_validated() {
     let text = testing::get(&router, "/text").await;
     assert!(text.headers[header::ETAG].to_str().unwrap().starts_with("W/\""), "not a page, still validated");
     let tag = text.headers[header::ETAG].clone();
-    assert_eq!(testing::send(&router, request(Method::GET, "/text", Some(&tag))).await.status, StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        testing::send(&router, request(Method::GET, "/text", Some(&tag))).await.status,
+        StatusCode::NOT_MODIFIED
+    );
 
     // A POST is never answered 304, whatever it sends.
     let posted = testing::send(&router, request(Method::POST, "/form", Some(&star))).await;
@@ -138,7 +141,7 @@ async fn page_headers_repeat_override_defaults_and_survive_layouts() {
     let robots: Vec<_> = page.headers.get_all("x-robots-tag").iter().collect();
     assert_eq!(robots, ["noindex", "nofollow"]);
     assert_eq!(page.headers.get_all(header::CONTENT_TYPE).iter().collect::<Vec<_>>(), ["application/xhtml+xml"]);
-    assert!(page.body.starts_with("<html>"), "wrapped");
+    assert!(page.text().starts_with("<html>"), "wrapped");
 }
 
 #[test]
@@ -178,7 +181,8 @@ mod layer {
             .route(
                 "/stream",
                 get(|| async {
-                    let chunks = stream::iter([Ok::<_, std::convert::Infallible>(Bytes::from("a")), Ok(Bytes::from("b"))]);
+                    let chunks =
+                        stream::iter([Ok::<_, std::convert::Infallible>(Bytes::from("a")), Ok(Bytes::from("b"))]);
                     Response::new(Body::from_stream(chunks))
                 }),
             )
@@ -226,7 +230,7 @@ mod layer {
         assert_eq!((huge.status, huge.body.len()), (StatusCode::OK, 5 * 1024 * 1024));
         assert!(!huge.headers.contains_key(header::ETAG));
         let stream = testing::get(&router, "/stream").await;
-        assert_eq!((stream.status, stream.body.as_str()), (StatusCode::OK, "ab"));
+        assert_eq!((stream.status, stream.text().as_str()), (StatusCode::OK, "ab"));
         assert!(!stream.headers.contains_key(header::ETAG));
     }
 }

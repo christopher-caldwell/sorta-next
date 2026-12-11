@@ -69,7 +69,7 @@ async fn status_survives_the_layout() {
     let router = sorta_next::with_layout(sorta_next::with_layout(Router::new().route("/", get(gone)), inner), outer);
     let page = testing::get(&router, "/").await;
     assert_eq!(page.status, StatusCode::GONE);
-    assert!(page.body.starts_with("<outer"));
+    assert!(page.text().starts_with("<outer"));
 }
 
 #[tokio::test]
@@ -129,7 +129,7 @@ async fn content_length_matches_the_wrapped_body() {
             assert_eq!(declared.to_str().unwrap(), body.len().to_string(), "{path}");
         }
         assert_eq!(hinted, Some(body.len() as u64), "{path}");
-        assert!(body.starts_with("<outer"), "{path}");
+        assert!(body.starts_with(b"<outer"), "{path}");
     }
 }
 
@@ -217,7 +217,7 @@ async fn page_from_a_route_outside_the_app_panics_in_tests() {
 async fn pages_inside_the_app_and_non_pages_outside_it_are_fine() {
     let app = sorta_next::__private::app(sorta_next::with_layout(Router::new().route("/", get(hello)), outer));
     let router = app.route("/robots.txt", get(|| async { "User-agent: *" }));
-    assert!(testing::get(&router, "/").await.body.starts_with("<outer"));
+    assert!(testing::get(&router, "/").await.text().starts_with("<outer"));
     assert_eq!(testing::get(&router, "/robots.txt").await.body, "User-agent: *");
 }
 

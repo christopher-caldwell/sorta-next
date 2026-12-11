@@ -13,7 +13,7 @@ async fn index_snapshot() {
     let page = get(&crate::router(), "/").await;
     assert_eq!(page.status, StatusCode::OK);
     // The stylesheet's URL has a hash of the CSS; keep it out of the snapshot.
-    let body = page.body.replace(crate::styles::HREF, "/styles.HASH.css");
+    let body = page.text().replace(crate::styles::HREF, "/styles.HASH.css");
     insta::assert_snapshot!("index", pretty(&body));
 }
 
@@ -24,18 +24,18 @@ async fn unknown_note_and_unknown_url_share_the_404_page() {
     let unknown = get(&router, "/nope").await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
-    assert!(missing.body.contains("<html"), "inside the root layout");
-    assert_eq!(missing.body, unknown.body);
+    assert!(missing.text().contains("<html"), "inside the root layout");
+    assert_eq!(missing.text(), unknown.text());
 }
 
 #[tokio::test]
 async fn invalid_post_shows_the_form_again_with_the_error_and_the_typed_values() {
     let page = post_form(&crate::router(), "/new", &[("title", ""), ("body", "typed & body"), ("tag", "mytag")]).await;
     assert_eq!(page.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(page.body.contains("<html"), "inside the root layout: {}", page.body);
-    assert!(page.body.contains("Title is required"));
-    assert!(page.body.contains("typed &amp; body"));
-    assert!(page.body.contains(r#"value="mytag""#));
+    assert!(page.text().contains("<html"), "inside the root layout: {}", page.text());
+    assert!(page.text().contains("Title is required"));
+    assert!(page.text().contains("typed &amp; body"));
+    assert!(page.text().contains(r#"value="mytag""#));
 }
 
 #[tokio::test]
@@ -46,7 +46,7 @@ async fn valid_post_redirects_to_the_new_note() {
     assert_eq!(answer.headers[header::LOCATION], "/notes/3");
     let page = get(&router, "/notes/3").await;
     assert_eq!(page.status, StatusCode::OK);
-    assert!(page.body.contains("Hi"));
+    assert!(page.text().contains("Hi"));
 }
 
 #[tokio::test]
@@ -60,7 +60,7 @@ async fn admin_needs_the_cookie() {
     let page = send(&router, request).await;
     assert_eq!(page.status, StatusCode::OK);
     // The admin layout's own addition to <head>.
-    assert!(page.body.contains(r#"<meta name="robots" content="noindex">"#), "{}", page.body);
+    assert!(page.text().contains(r#"<meta name="robots" content="noindex">"#), "{}", page.text());
 }
 
 #[tokio::test]
@@ -87,7 +87,7 @@ async fn api_notes_is_json() {
     let answer = get(&crate::router(), "/api/notes").await;
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(answer.headers[header::CONTENT_TYPE], "application/json");
-    assert!(answer.body.starts_with(r#"[{"id":1,"#));
+    assert!(answer.text().starts_with(r#"[{"id":1,"#));
 }
 
 // --- Static pages: /login and the GET of /new are `.prerender()`; everything else is dynamic.
@@ -119,15 +119,15 @@ async fn only_the_prerendered_pages_are_exported() {
 async fn exported_new_is_served_from_the_file_and_post_still_reaches_the_handler() {
     let (dir, router) = exported_site().await;
     fs::write(dir.path().join("new/index.html"), "from the file").unwrap();
-    assert_eq!(get(&router, "/new").await.body, "from the file");
+    assert_eq!(get(&router, "/new").await.text(), "from the file");
 
     let invalid = post_form(&router, "/new", &[("title", ""), ("body", "b"), ("tag", "")]).await;
     assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(invalid.body.contains("Title is required"));
+    assert!(invalid.text().contains("Title is required"));
     let valid = post_form(&router, "/new", &[("title", "Hi"), ("body", "There"), ("tag", "")]).await;
     assert_eq!(valid.status, StatusCode::SEE_OTHER);
     // `/` is still rendered per request, so it shows the new note.
-    assert!(get(&router, "/").await.body.contains("Hi"));
+    assert!(get(&router, "/").await.text().contains("Hi"));
 }
 
 #[tokio::test]
@@ -154,7 +154,7 @@ async fn without_an_export_directory_every_page_renders() {
     for path in ["/", "/login", "/new", "/notes/1"] {
         let page = get(&router, path).await;
         assert_eq!(page.status, StatusCode::OK, "{path}");
-        assert!(page.body.contains("<html"), "{path}");
+        assert!(page.text().contains("<html"), "{path}");
         assert!(page.headers[header::ETAG].to_str().unwrap().starts_with("W/"), "rendered: {path}");
     }
 }
@@ -163,7 +163,7 @@ async fn without_an_export_directory_every_page_renders() {
 async fn the_form_component_loads_its_script_which_is_served_precompressed() {
     let router = crate::router();
     let form = get(&router, "/new").await;
-    assert!(form.body.contains(&format!(r#"<script type="module" src="{}"></script>"#, crate::scripts::NOTE_FORM)));
+    assert!(form.text().contains(&format!(r#"<script type="module" src="{}"></script>"#, crate::scripts::NOTE_FORM)));
     let request =
         Request::get(crate::scripts::NOTE_FORM).header(header::ACCEPT_ENCODING, "gzip").body(Body::empty()).unwrap();
     let script = send(&router, request).await;

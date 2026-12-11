@@ -5,29 +5,19 @@
 //! ```ignore
 //! let page = sorta_next::testing::get(&crate::router(), "/privacy").await;
 //! assert_eq!(page.status, StatusCode::OK);
-//! insta::assert_snapshot!(sorta_next::testing::pretty(&page.body));
+//! insta::assert_snapshot!(sorta_next::testing::pretty(&page.text()));
 //! ```
 
-use axum::{
-    Router,
-    body::Body,
-    http::{HeaderMap, Request, StatusCode},
-};
+use axum::{Router, body::Body, http::Request};
 
-/// What a request returned. `body` is the raw response body.
-#[derive(Debug)]
-pub struct Rendered {
-    pub status: StatusCode,
-    pub headers: HeaderMap,
-    pub body: String,
-}
+use crate::Fetched;
 
 /// Sends a GET through the router in-process, as [`sorta_next::fetch`](crate::fetch) does, and
 /// panics on a page that escaped the layouts (see [`send`]). No port, no server.
 ///
 /// Panics if `path` is not a valid URI. A body that is not UTF-8 (an image, say) is decoded
 /// lossily, so checking a file's status never panics.
-pub async fn get(router: &Router, path: &str) -> Rendered {
+pub async fn get(router: &Router, path: &str) -> Fetched {
     send(router, Request::get(path).body(Body::empty()).expect("a valid request path")).await
 }
 
@@ -37,7 +27,7 @@ pub async fn get(router: &Router, path: &str) -> Rendered {
 /// let answer = post_form(&crate::router(), "/contact", &[("name", "Ada"), ("message", "")]).await;
 /// assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
 /// ```
-pub async fn post_form(router: &Router, path: &str, fields: &[(&str, &str)]) -> Rendered {
+pub async fn post_form(router: &Router, path: &str, fields: &[(&str, &str)]) -> Fetched {
     let body: Vec<String> =
         fields.iter().map(|(name, value)| format!("{}={}", form_encode(name), form_encode(value))).collect();
     let request = Request::post(path)
@@ -59,9 +49,9 @@ pub async fn post_form(router: &Router, path: &str, fields: &[(&str, &str)]) -> 
 /// Panics if the answer is a [`Page`](crate::Page) that did not come through the generated
 /// `app::router()`: a page returned from a route added in `main.rs`, which a browser would
 /// get as a bare fragment with no layout.
-pub async fn send(router: &Router, request: Request<Body>) -> Rendered {
+pub async fn send(router: &Router, request: Request<Body>) -> Fetched {
     let (method, path) = (request.method().clone(), request.uri().path().to_owned());
-    let response = crate::fetch::send(router, request).await;
+    let response = crate::fetch_request(router, request).await;
     let extensions = &response.extensions;
     if extensions.get::<crate::Meta>().is_some() && extensions.get::<crate::__private::InApp>().is_none() {
         panic!(
@@ -71,11 +61,7 @@ pub async fn send(router: &Router, request: Request<Body>) -> Rendered {
              such as a file."
         );
     }
-    Rendered {
-        status: response.status,
-        headers: response.headers,
-        body: String::from_utf8_lossy(&response.body).into_owned(),
-    }
+    response
 }
 
 fn form_encode(text: &str) -> String {

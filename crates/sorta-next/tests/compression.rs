@@ -14,11 +14,16 @@ use tower_http::services::ServeDir;
 
 fn gz(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
-    std::io::Write::write_all(&mut flate2::write::GzEncoder::new(&mut out, flate2::Compression::fast()), bytes).unwrap();
+    std::io::Write::write_all(&mut flate2::write::GzEncoder::new(&mut out, flate2::Compression::fast()), bytes)
+        .unwrap();
     out
 }
 
-async fn get_with(router: &Router, path: &str, headers: &[(&str, &str)]) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+async fn get_with(
+    router: &Router,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
     let mut request = Request::get(path);
     for (name, value) in headers {
         request = request.header(*name, *value);
@@ -61,7 +66,8 @@ async fn one_layer_over_a_serve_dir_compresses_text_and_leaves_the_rest() {
     }
 
     // A range of a compressible file: the bytes asked for, never compressed.
-    let (status, headers, body) = get_with(&router, "/site.css", &[("accept-encoding", "br"), ("range", "bytes=0-9")]).await;
+    let (status, headers, body) =
+        get_with(&router, "/site.css", &[("accept-encoding", "br"), ("range", "bytes=0-9")]).await;
     assert_eq!(status, StatusCode::PARTIAL_CONTENT);
     assert!(!headers.contains_key(header::CONTENT_ENCODING));
     assert_eq!(&body[..], &text.as_bytes()[..10]);

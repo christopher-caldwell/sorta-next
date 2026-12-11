@@ -14,6 +14,6 @@ mod tests {
     async fn wraps_admin_pages_in_a_section() {
         let request = Request::get("/admin").header("cookie", "admin=1").body(Body::empty()).unwrap();
         let page = sorta_next::testing::send(&crate::router(), request).await;
-        assert!(page.body.contains(r#"<section class="border-l-4 border-ink pl-4"><h1"#), "{}", page.body);
+        assert!(page.text().contains(r#"<section class="border-l-4 border-ink pl-4"><h1"#), "{}", page.text());
     }
 }

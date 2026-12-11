@@ -158,7 +158,7 @@ pub async fn export(router: Router, paths: &[&str], dir: &Path) -> Result<Report
         let target = page_dir(dir, path).ok_or_else(|| Error::BadPath(path.to_owned()))?;
         let mut request = Request::get(path).body(Body::empty()).map_err(|_| Error::BadPath(path.to_owned()))?;
         request.extensions_mut().insert(Bypass);
-        let response = crate::fetch::send(&router, request).await;
+        let response = crate::fetch_request(&router, request).await;
         let (marked, status, body) = (response.extensions.get::<Prerender>().is_some(), response.status, response.body);
         if !marked {
             report.skipped.push(Skipped { path: path.to_owned(), status, bytes: body.len() });
