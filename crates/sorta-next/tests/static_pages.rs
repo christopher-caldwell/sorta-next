@@ -538,7 +538,7 @@ async fn exported_responses_are_not_compressed_again() {
 }
 
 #[tokio::test]
-async fn dynamic_responses_are_compressed_at_quality_4_unless_told_otherwise() {
+async fn dynamic_responses_are_compressed_at_the_fastest_level_unless_told_otherwise() {
     let rendered = testing::get(&site(), "/dynamic").await.text();
     let accept = [("accept-encoding", "br, gzip")];
     let size_at = async |layer: Router| {
@@ -549,17 +549,19 @@ async fn dynamic_responses_are_compressed_at_quality_4_unless_told_otherwise() {
         body.len()
     };
     let default = size_at(site().layer(sorta_next::compression())).await;
-    let explicit = size_at(site().layer(sorta_next::compression_level(4))).await;
     let fastest = size_at(site().layer(sorta_next::compression_level(0))).await;
+    let explicit = size_at(site().layer(sorta_next::compression_level(4))).await;
     let best = size_at(site().layer(sorta_next::compression_level(11))).await;
-    assert_eq!(default, explicit, "compression() is compression_level(4)");
-    assert!(fastest > default && default > best, "{fastest} > {default} > {best}");
+    assert_eq!(default, fastest, "compression() is compression_level(0)");
+    assert!(fastest > explicit && explicit > best, "{fastest} > {explicit} > {best}");
     assert_eq!(size_at(site().layer(sorta_next::compression_level(200))).await, best, "above 11 is 11");
 
     let router = site().layer(sorta_next::compression());
     let (_, headers, body) = raw(&router, request(Method::GET, "/dynamic", &[("accept-encoding", "gzip")])).await;
     assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
     assert_eq!(ungzip(&body), rendered);
+    // gzip records its level in the header: 4 means "fastest".
+    assert_eq!(body[8], 4);
 }
 
 #[tokio::test]
