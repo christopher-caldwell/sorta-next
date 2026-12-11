@@ -278,3 +278,47 @@ replace plus `cargo check -p <site>`; the compiler names what is left.
 15. **New: `validators()`** gives routes outside `src/app` (`robots.txt`, a sitemap,
     `security.txt`) the same weak `ETag` and 304, in place of a hand-made layer. Put it on
     a router of its own and merge that, so the pages are not wrapped twice.
+
+## Upgrading from 0.0.2 to 0.0.3
+
+Nothing that compiled on 0.0.2 stops compiling or behaves differently: change the versions
+and `cargo update`, and the site is on 0.0.3. What follows is code a site can now delete.
+
+1. **Versions.** `sorta-next = "0.0.3"`, `sorta-next-build = "0.0.3"` (and in
+   `[dev-dependencies]`). Then `cargo update -p sorta-next -p sorta-next-build`.
+2. **`robots.txt`, the sitemap and `security.txt` come from the framework.** If the site wrote
+   them as routes (a `robots` handler, a sitemap handler, a `security` handler with an
+   `Expires` date), replace them with the site's facts (CONVENTIONS, "Sitemaps, robots.txt and
+   security.txt"):
+   ```rust
+   // before: three .route(...) lines, three handlers, a LISTED/UNLISTED table and its test
+   // after
+   let router = app::crawl(ORIGIN)
+       .disallow("/api/")
+       .exclude(["/manage"])                    // only pages that are indexable but unwanted
+       .security("security@example.com")
+       .install(router.with_state(state));      // then .layer(validators()), compression()
+   ```
+   Delete the hand-written routes, the handlers, and the table-and-test that tied a sitemap
+   to `FIXED_PATHS` (a `.noindex()` page is left out by itself now). Check the output against
+   the old one; two things differ from a typical hand-written file: no `changefreq` or
+   `priority` (nothing reads them), and `security.txt` has no `Preferred-Languages` line.
+   Keep a handler where the framework's file is not what the site serves: robots.txt with
+   groups per crawler, a sitemap index under a legacy name. Keep it as it is, and add the
+   others: a route of the site's own at one of the three paths wins, and `install` supplies
+   the rest.
+3. **Delete the export list.** `export::Routes::new(app::FIXED_PATHS).file("/robots.txt")
+   .file("/sitemap.xml")` becomes `export(site(), app::FIXED_PATHS, dir)`. The export visits
+   the three paths itself and writes `robots.txt` and the sitemap. `Routes::file` still works,
+   and is still how a route that is not one of those three is exported (a feed, a legacy
+   sitemap name); a hand-written route at one of the three paths can be written without
+   naming it by marking its response with `Extension(sorta_next::Prerender)`.
+4. **`security.txt` is not exported.** On 0.0.2 `.file("/.well-known/security.txt")` froze the
+   `Expires` date at export time, and the file went stale a year after the last deploy. The
+   framework's `security.txt` is rendered per request and the export skips it, so the date
+   never lapses. Delete that `.file(...)` line along with the rest. The router answers it
+   even with `SORTA_NEXT_EXPORT_DIR` set, as it does any path that was not exported.
+5. **A sitemap with entries read per request** (listings from a database): `.sitemap_extra(...)`
+   adds them after the pages. That sitemap is rendered per request and not exported;
+   `robots.txt` still is.
+

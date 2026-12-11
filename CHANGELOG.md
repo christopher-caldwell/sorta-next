@@ -3,6 +3,25 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
+## 0.0.3 (unreleased)
+
+Nothing that compiled on 0.0.2 changes behaviour. MIGRATING.md, "Upgrading from 0.0.2 to
+0.0.3", lists what a site can delete.
+
+- `sorta_next::crawl::Crawl`, and the generated `app::crawl(origin)`: `robots.txt`, a sitemap
+  and `security.txt` supplied from the site's facts (`disallow`, `exclude`, `security`,
+  `security_policy`, `sitemap_extra`). The sitemap lists the fixed pages that answer 200 and
+  are not `noindex`. `install(router)` adds them in front of the router, and a route of the
+  site's own at the same path wins.
+- `export` visits `/robots.txt`, `/sitemap.xml` and `/.well-known/security.txt` without being
+  told, and writes each whose response is marked `Prerender`. `Crawl`'s `robots.txt` and its
+  sitemap (without `sitemap_extra`) are; `security.txt` is not, because its `Expires` reads the
+  clock. A site's own route can mark itself with `Extension(Prerender)`.
+  `Routes::file` is unchanged. A sitemap that cannot be built because a page failed makes the
+  export fail naming it.
+- `sorta-next` enables tokio's `sync` feature (finding the sitemap's pages once).
+- The four crates are 0.0.3.
+
 ## 0.0.2 (2026-12-11)
 
 Breaking changes are listed in MIGRATING.md, "Upgrading from 0.0.1 to 0.0.2".

@@ -78,7 +78,7 @@ checkout").
   section with folder middleware, a JSON endpoint, a component with its own script, tests.
 - [`examples/calendar`](examples/calendar): a styled content site (a port of a real
   booking site's pages). Groups, nested layouts, Tailwind, client scripts, static assets,
-  every page exported at build time, a sitemap checked against the pages.
+  every page exported at build time, with `robots.txt`, a sitemap and `security.txt` supplied by the framework.
 
 Run one with `just setup` (once; fetches the Tailwind binary) and `cargo run -p notes`.
 

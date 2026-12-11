@@ -147,7 +147,7 @@ endpoint rendering a fragment), belongs in `src/components`, since nothing outsi
 `page.rs` can reach what is defined in it.
 
 `app::FIXED_PATHS` is every page URL with no `[param]` or `[...rest]` segment, sorted:
-`export` visits it, and a sitemap is checked against it (see Sitemaps).
+`export` visits it, and the sitemap lists it (see Sitemaps).
 
 To see the routes a site has, read the comment at the top of the generated file:
 `head -20 target/debug/build/<site>-*/out/routes.rs`.
@@ -659,39 +659,51 @@ folder copied in and its path passed at run time, such as an environment variabl
 `main.rs` that defaults to `concat!(env!("CARGO_MANIFEST_DIR"), "/static")`. The stylesheet
 and scripts are embedded and need neither.
 
-## Sitemaps
+## Sitemaps, robots.txt and security.txt
 
-The framework knows a page's path, not what a sitemap says about it. A site keeps that in a
-table of its own, keyed by path, beside a list of the pages it leaves out on purpose, and a
-test ties both to `app::FIXED_PATHS`. `examples/calendar/src/sitemap.rs` is the example:
+The framework supplies all three from a few facts about the site. `build.rs` generates
+`app::crawl(origin)`, a `sorta_next::crawl::Crawl` already holding `app::FIXED_PATHS`; add the
+facts and install it around the finished router (state applied, before `validators()` and
+`compression()`):
 
 ```rust
-pub const LISTED: &[Entry] = &[
-    Entry { path: "/", changefreq: "weekly", priority: "1.0" },
-    Entry { path: "/privacy", changefreq: "yearly", priority: "0.3" },
-];
-pub const UNLISTED: &[&str] = &["/manage"];   // why, in a comment
-
-#[test]
-fn every_fixed_page_is_listed_or_unlisted() {
-    // each FIXED_PATHS entry is in exactly one of LISTED and UNLISTED,
-    // and every path in either is in FIXED_PATHS
-}
+let router = app::router(&state)
+    .merge(/* assets, ServeDir, your own routes */)
+    .with_state(state);
+let router = app::crawl("https://example.com")
+    .disallow("/api/")                      // robots.txt: a Disallow line, repeatable
+    .exclude(["/manage"])                   // indexable pages the sitemap leaves out
+    .security("security@example.com")       // security.txt: Contact (an address or a URI)
+    .security_policy("https://example.com/security")  // optional Policy line
+    .install(router)
+    .layer(sorta_next::validators())
+    .layer(sorta_next::compression());
 ```
 
-- A new page fails that test until someone puts it in one of the lists; a deleted page fails
-  it until its entry goes.
-- The table's order is the sitemap's. Pages with parameters (`/blog/[slug]`) are added from
-  their data in the handler, after the table.
-- `/sitemap.xml` is a plain route in `main.rs`; `robots.txt` names it. To have both written
-  by `export` and served from the export, list them (see "Files besides pages").
-- A list that only a test reads is dead code in the binary, and `-D warnings` stops the
-  build on it. Mark it so it is used in tests only:
+- **`/robots.txt`**: `User-agent: *`, the `disallow` lines, and `Sitemap: <origin>/sitemap.xml`.
+- **`/sitemap.xml`**: every fixed page that answers `200` and is not `.noindex()` (nor sent
+  `x-robots-tag: noindex`), minus `exclude`. The 404 is not a fixed page, so it is never
+  listed. There is no table to keep: a new page is listed, a `.noindex()` page is not. A page
+  that answers a server error makes the sitemap answer `503` rather than silently shorter.
+  Pages with parameters (`/blog/[slug]`, a listing) are added with `sitemap_extra`, read at
+  every request:
 
   ```rust
-  #[cfg_attr(not(test), allow(dead_code))]
-  pub const UNLISTED: &[&str] = &["/manage"];
+  .sitemap_extra({
+      let state = state.clone();
+      move || { let state = state.clone(); async move { state.listing_paths().await } }
+  })   // Vec<String> of paths such as "/listings/42"
   ```
+- **`/.well-known/security.txt`** (RFC 9116): only when `security` is called. `Expires` is 335
+  days after the request.
+- **Your own route wins.** `install` asks the router first and answers only a `404`, so a site
+  that keeps a hand-written `robots.txt` (many crawler groups), or names its sitemap
+  differently, keeps working: the framework supplies whichever of the three it does not have.
+- Every path in the sitemap is `origin + path`; there is no `changefreq` or `priority`
+  (search engines ignore them). It has no limit handling: split a sitemap yourself past
+  50,000 URLs.
+- `export` writes `robots.txt` and the sitemap with no list of files (see "Static pages and
+  compression"). `security.txt` is not written: see there for why.
 
 ## Scripts
 
@@ -845,12 +857,25 @@ the handler, which may re-render the form with errors.
     Cloudflare. No site with rendered pages has been checked.
   - With a "cache everything, respect origin headers" rule, pages are cached at the edge by
     their `s-maxage`; `no-store` answers (an API, the 404) bypass it.
-- **Files besides pages:** `export(site(), routes, dir)` takes `Routes`:
-  `Routes::new(app::FIXED_PATHS).file("/robots.txt").file("/sitemap.xml")`. A file route is
-  fetched like a page and written as it answers, with its `content-type` recorded, so
-  `exported::serve` answers it the same way (`.br`/`.gz` copies are written when smaller).
-  A file must answer 200, and a path that is also a page is an error. `security.txt` under
-  `/.well-known/` works the same. `examples/calendar/src/main.rs` is the example.
+- **Files besides pages:** `export(site(), app::FIXED_PATHS, dir)` also visits
+  `/robots.txt`, `/sitemap.xml` and `/.well-known/security.txt` without being told. One is
+  written, with its `content-type` recorded (and `.br`/`.gz` copies when smaller), if its
+  response is marked `sorta_next::Prerender` ("the same for every request"); a `404` or an
+  unmarked answer is left rendered per request. The routes `Crawl` supplies mark themselves
+  when that is true:
+  - `robots.txt`: always written.
+  - `sitemap.xml`: written, unless `sitemap_extra` is set (its answer changes with the
+    database, so a file would freeze it). A page that fails while the sitemap is built fails
+    the export, naming `/sitemap.xml`.
+  - `security.txt`: **never written.** Its `Expires` is the request's time plus 335 days, so
+    a file would run out a year after the last deploy with nothing to say so. It stays
+    rendered per request (the router answers it even when the export directory serves
+    everything else), and the export report does not list it.
+  - A route of your own at one of those paths is written when it marks its response, as
+    `(axum::Extension(sorta_next::Prerender), [(CONTENT_TYPE, "...")], body)` does. Any other
+    route (`/feed.xml`) is named: `Routes::new(app::FIXED_PATHS).file("/feed.xml")`; `file`
+    writes whatever it answers, so it must answer `200` the same for every request. A path
+    that is also a page is an error. `examples/calendar/src/main.rs` is the example.
 - **Tests:** export into a `tempfile::tempdir()` and wrap `crate::router()` in
   `sorta_next::exported::serve` yourself, as `examples/notes/src/tests.rs` does; do not set the
   environment variable in a test.

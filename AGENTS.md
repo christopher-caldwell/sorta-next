@@ -18,7 +18,7 @@ table before reading framework source. A site in another repository depends on t
 | `crates/sorta-next` | The runtime: `Page`, `Meta`, `Layout`, the prelude, `sorta_next::testing`, `assets`, `export`, `exported`, `compression()`. |
 | `crates/sorta-next-build` | `build.rs` helpers: the router from `src/app`, the stylesheet, the client scripts. |
 | `crates/sorta-next-macros` | `#[component]`. |
-| `crates/sorta-next-rsx` | `rsx!` and `maud!`, forked from hypertext-macros. After editing its `src`, run `just rsx-diff`. |
+| `crates/sorta-next-rsx` | `rsx!` and `rsx_borrow!`, forked from hypertext-macros. After editing its `src`, run `just rsx-diff`. |
 | `tests/acceptance` | A site outside the workspace that depends only on the published crates' paths (`just acceptance`). |
 | `MIGRATING.md` | Advice for porting an existing Astro or Next site. Not needed for a new site. |
 
