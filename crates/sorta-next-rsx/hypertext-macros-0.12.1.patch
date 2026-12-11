@@ -1,11 +1,60 @@
-diff -ru a/src/html/basics.rs b/src/html/basics.rs
---- a/src/html/basics.rs	2006-07-23 20:21:28
-+++ b/src/html/basics.rs	2026-12-10 18:35:56
+diff -ruN a/src/component.rs b/src/component.rs
+--- a/src/component.rs
++++ b/src/component.rs
+@@ -99,9 +99,9 @@
+         #vis struct #struct_name #ty_generics #struct_body
+ 
+         #[automatically_derived]
+-        impl #impl_generics ::hypertext::Renderable for #struct_name #ty_generics #where_clause {
+-            fn render_to(&self, #buffer_ident: &mut ::hypertext::Buffer) {
+-                ::hypertext::Renderable::render_to(
++        impl #impl_generics ::sorta_next::__private::hypertext::Renderable for #struct_name #ty_generics #where_clause {
++            fn render_to(&self, #buffer_ident: &mut ::sorta_next::__private::hypertext::Buffer) {
++                ::sorta_next::__private::hypertext::Renderable::render_to(
+                     &#fn_name(#(
+                         #field_refs self.#field_names
+                     ),*),
+diff -ruN a/src/derive.rs b/src/derive.rs
+--- a/src/derive.rs
++++ b/src/derive.rs
+@@ -76,9 +76,9 @@
+     let buffer_ident = Generator::buffer_ident();
+     let output = quote! {
+         #[automatically_derived]
+-        impl #impl_generics ::hypertext::Renderable for #name #ty_generics #where_clause {
+-            fn render_to(&self, #buffer_ident: &mut ::hypertext::Buffer) {
+-                ::hypertext::Renderable::render_to(&#lazy, #buffer_ident);
++        impl #impl_generics ::sorta_next::__private::hypertext::Renderable for #name #ty_generics #where_clause {
++            fn render_to(&self, #buffer_ident: &mut ::sorta_next::__private::hypertext::Buffer) {
++                ::sorta_next::__private::hypertext::Renderable::render_to(&#lazy, #buffer_ident);
+             }
+         }
+     };
+@@ -119,13 +119,13 @@
+     let context_marker = Context::AttributeValue.marker_type();
+     let output = quote! {
+         #[automatically_derived]
+-        impl #impl_generics ::hypertext::Renderable<#context_marker> for #name #ty_generics
++        impl #impl_generics ::sorta_next::__private::hypertext::Renderable<#context_marker> for #name #ty_generics
+             #where_clause {
+             fn render_to(
+                 &self,
+-                #buffer_ident: &mut ::hypertext::AttributeBuffer,
++                #buffer_ident: &mut ::sorta_next::__private::hypertext::AttributeBuffer,
+             ) {
+-                ::hypertext::Renderable::render_to(
++                ::sorta_next::__private::hypertext::Renderable::render_to(
+                     &#lazy,
+                     #buffer_ident,
+                 );
+diff -ruN a/src/html/basics.rs b/src/html/basics.rs
+--- a/src/html/basics.rs
++++ b/src/html/basics.rs
 @@ -57,6 +57,11 @@
          )
      }
  
-+    /// PATCHED for the pages experiment: the name as written, for error messages.
++    /// Changed in sorta-next-rsx: the name as written, for error messages.
 +    pub fn display_string(&self) -> String {
 +        self.0.iter().map(ToString::to_string).collect()
 +    }
@@ -13,9 +62,9 @@ diff -ru a/src/html/basics.rs b/src/html/basics.rs
      pub fn spans(&self) -> Vec<Span> {
          let mut spans = Vec::new();
  
-diff -ru a/src/html/component.rs b/src/html/component.rs
---- a/src/html/component.rs	2006-07-23 20:21:28
-+++ b/src/html/component.rs	2026-12-10 18:35:56
+diff -ruN a/src/html/component.rs b/src/html/component.rs
+--- a/src/html/component.rs
++++ b/src/html/component.rs
 @@ -3,7 +3,6 @@
  use syn::{
      Ident, LitBool, LitChar, LitFloat, LitInt, LitStr, Token,
@@ -29,7 +78,7 @@ diff -ru a/src/html/component.rs b/src/html/component.rs
  
      fn generate(&self, g: &mut Generator) {
 -        let fields = self.attrs.iter().map(|attr| {
-+        // PATCHED for the pages experiment. Upstream builds the component with a struct
++        // Changed in sorta-next-rsx. Upstream builds the component with a struct
 +        // literal (`Name { prop: value, children, ..Default::default() }`), which cannot
 +        // combine defaulted props with children. This calls a compile-time-checked builder
 +        // instead: `Name::builder().prop(value).children(..).build()`. A trailing `..` is
@@ -43,7 +92,17 @@ diff -ru a/src/html/component.rs b/src/html/component.rs
          });
  
          let children = match &self.body {
-@@ -45,27 +49,18 @@
+@@ -37,35 +41,26 @@
+                 });
+ 
+                 let lazy = quote! {
+-                    ::hypertext::Lazy::dangerously_create(
+-                        |#buffer_ident: &mut ::hypertext::Buffer|
++                    ::sorta_next::__private::hypertext::Lazy::dangerously_create(
++                        |#buffer_ident: &mut ::sorta_next::__private::hypertext::Buffer|
+                             #block
+                     )
+                 };
  
                  let children_ident = Ident::new("children", self.name.span());
  
@@ -83,7 +142,7 @@ diff -ru a/src/html/component.rs b/src/html/component.rs
 -                expr.paren_token.surround(&mut tokens, |tokens| {
 -                    expr.expr.to_tokens(tokens);
 -                });
-+                // PATCHED: the value is now a method argument, so it needs no parentheses.
++                // Changed in sorta-next-rsx: the value is now a method argument, so it needs no parentheses.
 +                expr.expr.to_tokens(&mut tokens);
  
                  tokens
@@ -94,7 +153,7 @@ diff -ru a/src/html/component.rs b/src/html/component.rs
      fn parse(input: ParseStream) -> syn::Result<Self> {
 +        let name: Ident = input.parse()?;
 +        input.parse::<Token![=]>()?;
-+        // PATCHED: `attr=[option]` is how an element attribute takes an `Option`.
++        // Changed in sorta-next-rsx: `attr=[option]` is how an element attribute takes an `Option`.
 +        if input.peek(syn::token::Bracket) {
 +            return Err(input.error(format!(
 +                "a component prop does not take `[...]`: to pass an `Option`, write `maybe_{name}=(value)`; `{name}=` takes the value inside it"
@@ -117,22 +176,119 @@ diff -ru a/src/html/component.rs b/src/html/component.rs
          } else if lookahead.peek(Paren) {
              input.parse().map(Self::Expr)
 +        } else if input.peek(syn::token::Brace) {
-+            // PATCHED: `{ "a" (b) }` builds an HTML attribute, not a component prop.
++            // Changed in sorta-next-rsx: `{ "a" (b) }` builds an HTML attribute, not a component prop.
 +            Err(input.error(
 +                "a component prop takes a literal, a variable or `(expr)`: write `(format!(...))` instead of `{ ... }`",
 +            ))
          } else {
              Err(lookahead.error())
          }
-diff -ru a/src/html/mod.rs b/src/html/mod.rs
---- a/src/html/mod.rs	2006-07-23 20:21:28
-+++ b/src/html/mod.rs	2026-12-10 18:35:56
-@@ -844,3 +844,95 @@
-         })
+diff -ruN a/src/html/generate.rs b/src/html/generate.rs
+--- a/src/html/generate.rs
++++ b/src/html/generate.rs
+@@ -27,8 +27,8 @@
+     let marker_ident = T::CONTEXT.marker_type();
+ 
+     Ok(quote! {
+-        ::hypertext::Lazy::<_, #marker_ident>::dangerously_create(
+-            #move_token |#buffer_ident: &mut ::hypertext::Buffer<#marker_ident>| {
++        ::sorta_next::__private::hypertext::Lazy::<_, #marker_ident>::dangerously_create(
++            #move_token |#buffer_ident: &mut ::sorta_next::__private::hypertext::Buffer<#marker_ident>| {
+ 
+                 #block
+             }
+@@ -46,7 +46,7 @@
+     let marker_ident = T::CONTEXT.marker_type();
+ 
+     Ok(quote! {
+-        ::hypertext::Raw::<_, #marker_ident>::dangerously_create(#literal)
++        ::sorta_next::__private::hypertext::Raw::<_, #marker_ident>::dangerously_create(#literal)
+     })
+ }
+ 
+@@ -211,7 +211,7 @@
+         paren_token.surround(&mut paren_expr, |tokens| expr.to_tokens(tokens));
+         let reference = quote_spanned!(paren_token.span=> &);
+         self.push_stmt(quote! {
+-            ::hypertext::Renderable::render_to(
++            ::sorta_next::__private::hypertext::Renderable::render_to(
+                 #reference #paren_expr,
+                 #buffer_expr
+             );
+@@ -262,7 +262,7 @@
+             Self::AttributeValue => Ident::new("AttributeValue", Span::mixed_site()),
+         };
+ 
+-        quote!(::hypertext::context::#ident)
++        quote!(::sorta_next::__private::hypertext::context::#ident)
      }
  }
+ 
+@@ -310,8 +310,8 @@
+ 
+                 #[doc(hidden)]
+                 fn check_element<
+-                    K: ::hypertext::validation::ElementKind
+-                >(_: impl ::hypertext::validation::Element<Kind = K>) {}
++                    K: ::sorta_next::__private::hypertext::validation::ElementKind
++                >(_: impl ::sorta_next::__private::hypertext::validation::Element<Kind = K>) {}
+ 
+                 #(#checks)*
+             };
+@@ -408,8 +408,8 @@
+ impl ToTokens for ElementKind {
+     fn to_tokens(&self, tokens: &mut TokenStream) {
+         match self {
+-            Self::Normal => quote!(::hypertext::validation::Normal),
+-            Self::Void => quote!(::hypertext::validation::Void),
++            Self::Normal => quote!(::sorta_next::__private::hypertext::validation::Normal),
++            Self::Void => quote!(::sorta_next::__private::hypertext::validation::Void),
+         }
+         .to_tokens(tokens);
+     }
+@@ -451,9 +451,11 @@
+ impl ToTokens for AttributeCheckKind {
+     fn to_tokens(&self, tokens: &mut TokenStream) {
+         match self {
+-            Self::Normal => quote!(::hypertext::validation::Attribute),
+-            Self::Namespace => quote!(::hypertext::validation::AttributeNamespace),
+-            Self::Symbol => quote!(::hypertext::validation::AttributeSymbol),
++            Self::Normal => quote!(::sorta_next::__private::hypertext::validation::Attribute),
++            Self::Namespace => {
++                quote!(::sorta_next::__private::hypertext::validation::AttributeNamespace)
++            }
++            Self::Symbol => quote!(::sorta_next::__private::hypertext::validation::AttributeSymbol),
+         }
+         .to_tokens(tokens);
+     }
+diff -ruN a/src/html/mod.rs b/src/html/mod.rs
+--- a/src/html/mod.rs
++++ b/src/html/mod.rs
+@@ -178,7 +178,7 @@
+                 self.paren_expr.to_tokens(tokens);
+             });
+ 
+-        quote!(::hypertext::#wrapper #new_paren_expr)
++        quote!(::sorta_next::__private::hypertext::#wrapper #new_paren_expr)
+     }
+ }
+ 
+@@ -219,7 +219,7 @@
+                 self.expr.to_tokens(tokens);
+             });
+ 
+-        quote!(::hypertext::#wrapper #new_paren_expr)
++        quote!(::sorta_next::__private::hypertext::#wrapper #new_paren_expr)
+     }
+ }
+ 
+@@ -843,4 +843,125 @@
+             expr: content.parse()?,
+         })
+     }
++}
 +
-+// PATCHED for the pages experiment: no inline script, checked at compile time. A strict
++// Changed in sorta-next-rsx: no inline script, checked at compile time. A strict
 +// Content-Security-Policy (no 'unsafe-inline') blocks all three of these in the browser, where
 +// nothing reports it but the console; here they fail the build with the fix.
 +
@@ -143,7 +299,8 @@ diff -ru a/src/html/mod.rs b/src/html/mod.rs
 +/// Attributes whose literal value is a URL a browser would navigate to or load.
 +const URL_ATTRIBUTES: &[&str] = &["href", "src", "action", "formaction"];
 +
-+const ESCAPE_HATCH: &str = "To emit it anyway, deliberately, write the markup in `Raw::dangerously_create(...)`.";
++const ESCAPE_HATCH: &str =
++    "To emit it anyway, deliberately, write the markup in `Raw::dangerously_create(...)`.";
 +
 +impl Attribute {
 +    fn name_string(&self) -> String {
@@ -151,7 +308,10 @@ diff -ru a/src/html/mod.rs b/src/html/mod.rs
 +    }
 +
 +    fn name_span(&self) -> Span {
-+        self.name.lits().first().map_or_else(Span::call_site, LitStr::span)
++        self.name
++            .lits()
++            .first()
++            .map_or_else(Span::call_site, LitStr::span)
 +    }
 +
 +    /// The value, if it is written as a literal (`"..."`, or unquoted text).
@@ -162,7 +322,9 @@ diff -ru a/src/html/mod.rs b/src/html/mod.rs
 +        fn literal(node: &AttributeValueNode) -> Option<String> {
 +            match node {
 +                AttributeValueNode::Literal(lit) => Some(lit.lit_str().value()),
-+                AttributeValueNode::Group(Group(Nodes(nodes))) => nodes.iter().map(literal).collect(),
++                AttributeValueNode::Group(Group(Nodes(nodes))) => {
++                    nodes.iter().map(literal).collect()
++                }
 +                _ => None,
 +            }
 +        }
@@ -184,48 +346,71 @@ diff -ru a/src/html/mod.rs b/src/html/mod.rs
 +                ),
 +            ));
 +        }
-+        if URL_ATTRIBUTES.contains(&name.as_str()) {
-+            if let Some(url) = attr.literal_value() {
-+                // Browsers drop tabs, newlines and leading spaces or controls before the scheme.
-+                let scheme: String = url.chars().filter(|c| !c.is_ascii_whitespace() && !c.is_control()).collect();
-+                if scheme.to_ascii_lowercase().starts_with("javascript:") {
-+                    return Err(syn::Error::new(
-+                        attr.name_span(),
-+                        format!(
-+                            "a `javascript:` URL in `{name}` is inline script, which a Content-Security-Policy without \
-+                             'unsafe-inline' blocks: use a real URL (or a `<button type=\"button\">`) and put the code in a \
-+                             `.js` file under `scripts/`, loaded with `<script type=\"module\" src=(scripts::NAME)></script>`. \
-+                             {ESCAPE_HATCH}"
-+                        ),
-+                    ));
-+                }
++        if URL_ATTRIBUTES.contains(&name.as_str())
++            && let Some(url) = attr.literal_value()
++        {
++            // Browsers drop tabs, newlines and leading spaces or controls before the scheme.
++            let scheme: String = url
++                .chars()
++                .filter(|c| !c.is_ascii_whitespace() && !c.is_control())
++                .collect();
++            if scheme.to_ascii_lowercase().starts_with("javascript:") {
++                return Err(syn::Error::new(
++                    attr.name_span(),
++                    format!(
++                        "a `javascript:` URL in `{name}` is inline script, which a Content-Security-Policy without \
++                         'unsafe-inline' blocks: use a real URL (or a `<button type=\"button\">`) and put the code in a \
++                         `.js` file under `scripts/`, loaded with `<script type=\"module\" src=(scripts::NAME)></script>`. \
++                         {ESCAPE_HATCH}"
++                    ),
++                ));
 +            }
 +        }
 +    }
 +    if element.display_string().eq_ignore_ascii_case("script") {
-+        let find = |wanted: &str| attrs.iter().find(|attr| attr.name_string().eq_ignore_ascii_case(wanted));
++        let find = |wanted: &str| {
++            attrs
++                .iter()
++                .find(|attr| attr.name_string().eq_ignore_ascii_case(wanted))
++        };
 +        if find("src").is_none() {
-+            let kind = find("type").and_then(Attribute::literal_value).map(|kind| kind.trim().to_ascii_lowercase());
-+            if !kind.as_deref().is_some_and(|kind| INLINE_DATA_SCRIPT_TYPES.contains(&kind)) {
-+                let shown = kind.map_or_else(|| "no `type`".to_owned(), |kind| format!("`type=\"{kind}\"`"));
++            let kind = find("type")
++                .and_then(Attribute::literal_value)
++                .map(|kind| kind.trim().to_ascii_lowercase());
++            if !kind
++                .as_deref()
++                .is_some_and(|kind| INLINE_DATA_SCRIPT_TYPES.contains(&kind))
++            {
++                let shown = kind.map_or_else(
++                    || "no `type`".to_owned(),
++                    |kind| format!("`type=\"{kind}\"`"),
++                );
 +                return Err(syn::Error::new(
-+                    element.spans().first().copied().unwrap_or_else(Span::call_site),
++                    element
++                        .spans()
++                        .first()
++                        .copied()
++                        .unwrap_or_else(Span::call_site),
 +                    format!(
 +                        "a `<script>` without `src` ({shown}) is inline script, which a Content-Security-Policy without \
 +                         'unsafe-inline' blocks: put the code in a `.js` file under `scripts/` and write \
 +                         `<script type=\"module\" src=(scripts::NAME)></script>`. Inline data is allowed with a literal \
 +                         `type` of {}. {ESCAPE_HATCH}",
-+                        INLINE_DATA_SCRIPT_TYPES.iter().map(|kind| format!("\"{kind}\"")).collect::<Vec<_>>().join(" or ")
++                        INLINE_DATA_SCRIPT_TYPES
++                            .iter()
++                            .map(|kind| format!("\"{kind}\""))
++                            .collect::<Vec<_>>()
++                            .join(" or ")
 +                    ),
 +                ));
 +            }
 +        }
 +    }
 +    Ok(())
-+}
-diff -ru a/src/html/syntaxes/maud.rs b/src/html/syntaxes/maud.rs
---- a/src/html/syntaxes/maud.rs	2006-07-23 20:21:28
-+++ b/src/html/syntaxes/maud.rs	2026-12-10 18:35:56
+ }
+diff -ruN a/src/html/syntaxes/maud.rs b/src/html/syntaxes/maud.rs
+--- a/src/html/syntaxes/maud.rs
++++ b/src/html/syntaxes/maud.rs
 @@ -76,7 +76,7 @@
  
  impl Parse for Element<Maud> {
@@ -241,20 +426,20 @@ diff -ru a/src/html/syntaxes/maud.rs b/src/html/syntaxes/maud.rs
              body: input.parse()?,
 -        })
 +        };
-+        // PATCHED: no inline script (see `check_no_inline_script`).
++        // Changed in sorta-next-rsx: no inline script (see `check_no_inline_script`).
 +        crate::html::check_no_inline_script(&element.name, &element.attrs)?;
 +        Ok(element)
      }
  }
  
-diff -ru a/src/html/syntaxes/rsx.rs b/src/html/syntaxes/rsx.rs
---- a/src/html/syntaxes/rsx.rs	2006-07-23 20:21:28
-+++ b/src/html/syntaxes/rsx.rs	2026-12-10 18:35:56
-@@ -22,6 +22,36 @@
+diff -ruN a/src/html/syntaxes/rsx.rs b/src/html/syntaxes/rsx.rs
+--- a/src/html/syntaxes/rsx.rs
++++ b/src/html/syntaxes/rsx.rs
+@@ -22,6 +22,39 @@
  custom_punctuation!(OpenTagSolidusEnd, />);
  custom_punctuation!(CloseTagStart, </);
  
-+// PATCHED for the pages experiment. Upstream treats any tag without a matching closing tag
++// Changed in sorta-next-rsx. Upstream treats any tag without a matching closing tag
 +// as a void element followed by siblings, so a forgotten `</p>` surfaces as a type error
 +// about `Element::Kind`. These report the tag instead. Only HTML's own void elements may be
 +// written without `/>`.
@@ -264,7 +449,10 @@ diff -ru a/src/html/syntaxes/rsx.rs b/src/html/syntaxes/rsx.rs
 +];
 +
 +fn first_span(spans: &[proc_macro2::Span]) -> proc_macro2::Span {
-+    spans.first().copied().unwrap_or_else(proc_macro2::Span::call_site)
++    spans
++        .first()
++        .copied()
++        .unwrap_or_else(proc_macro2::Span::call_site)
 +}
 +
 +fn never_closed(name: &str, span: proc_macro2::Span, component: bool) -> syn::Error {
@@ -287,7 +475,7 @@ diff -ru a/src/html/syntaxes/rsx.rs b/src/html/syntaxes/rsx.rs
  impl ElementNode<Rsx> {
      fn parse_component(input: ParseStream) -> syn::Result<Self> {
          input.parse::<Token![<]>()?;
-@@ -51,6 +81,8 @@
+@@ -51,6 +84,8 @@
  
              while !input.peek(CloseTagStart) {
                  if input.is_empty() {
@@ -296,7 +484,7 @@ diff -ru a/src/html/syntaxes/rsx.rs b/src/html/syntaxes/rsx.rs
                      children.insert(
                          0,
                          Self::Component(Component {
-@@ -73,6 +105,12 @@
+@@ -73,6 +108,12 @@
              if closing_name == name {
                  input.advance_to(&fork);
              } else {
@@ -309,7 +497,7 @@ diff -ru a/src/html/syntaxes/rsx.rs b/src/html/syntaxes/rsx.rs
                  children.insert(
                      0,
                      Self::Component(Component {
-@@ -102,13 +140,17 @@
+@@ -102,13 +143,17 @@
      fn parse_element(input: ParseStream) -> syn::Result<Self> {
          input.parse::<Token![<]>()?;
  
@@ -323,12 +511,12 @@ diff -ru a/src/html/syntaxes/rsx.rs b/src/html/syntaxes/rsx.rs
          while !(input.peek(Token![>]) || (input.peek(OpenTagSolidusEnd))) {
              attrs.push(input.parse()?);
          }
-+        // PATCHED: no inline script (see `check_no_inline_script`).
++        // Changed in sorta-next-rsx: no inline script (see `check_no_inline_script`).
 +        crate::html::check_no_inline_script(&name, &attrs)?;
  
          let solidus = input.parse::<Option<Token![/]>>()?;
          input.parse::<Token![>]>()?;
-@@ -124,6 +166,9 @@
+@@ -124,6 +169,9 @@
  
              while !(input.peek(CloseTagStart)) {
                  if input.is_empty() {
@@ -338,7 +526,7 @@ diff -ru a/src/html/syntaxes/rsx.rs b/src/html/syntaxes/rsx.rs
                      children.insert(
                          0,
                          Self::Element(Element {
-@@ -140,10 +185,17 @@
+@@ -140,10 +188,17 @@
  
              let fork = input.fork();
              fork.parse::<CloseTagStart>()?;
@@ -357,11 +545,11 @@ diff -ru a/src/html/syntaxes/rsx.rs b/src/html/syntaxes/rsx.rs
                  children.insert(
                      0,
                      Self::Element(Element {
-@@ -171,6 +223,19 @@
+@@ -171,6 +226,19 @@
  
  impl Parse for ElementNode<Rsx> {
      fn parse(input: ParseStream) -> syn::Result<Self> {
-+        // PATCHED: a closing tag here has nothing to close (children loops stop before `</`).
++        // Changed in sorta-next-rsx: a closing tag here has nothing to close (children loops stop before `</`).
 +        if input.peek(CloseTagStart) && !input.peek(FragmentClose) {
 +            let fork = input.fork();
 +            fork.parse::<CloseTagStart>()?;
@@ -377,21 +565,127 @@ diff -ru a/src/html/syntaxes/rsx.rs b/src/html/syntaxes/rsx.rs
          let lookahead = input.lookahead1();
  
          if lookahead.peek(Token![<]) {
-@@ -222,8 +287,16 @@
+@@ -222,8 +290,16 @@
                  &ident_string,
                  ident.span(),
              ))))
 +        } else if input.peek(syn::token::Brace) {
-+            // PATCHED: the JSX habit, or `if`/`for`/`match` written without `@`.
++            // Changed in sorta-next-rsx: the JSX habit, or `if`/`for`/`match` written without `@`.
 +            Err(input.error(
 +                "`{` is not valid here: write a value as `(expr)`, and control flow as `@if`, `@for` or `@match`",
 +            ))
          } else {
 -            Err(lookahead.error())
-+            // PATCHED: almost always punctuation in unquoted text.
++            // Changed in sorta-next-rsx: almost always punctuation in unquoted text.
 +            Err(input.error(
 +                "unexpected token: text with punctuation must be quoted (`\"Hello, world.\"`), and a value is written `(expr)`",
 +            ))
          }
      }
  }
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,5 +1,23 @@
+-#![expect(missing_docs)]
+-#![cfg_attr(docsrs, feature(doc_auto_cfg))]
++//! The `rsx!` and `maud!` macros of [sorta-next](https://crates.io/crates/sorta-next).
++//!
++//! A fork of [`hypertext-macros`](https://crates.io/crates/hypertext-macros) 0.12.1, by
++//! Vidhan Bhatt, MIT-licensed (see `LICENSE-HYPERTEXT`). Use it through `sorta_next`, which
++//! re-exports these macros in `sorta_next::prelude`: the code they generate names
++//! `::sorta_next::__private::hypertext`, so it compiles only in a crate that depends on
++//! `sorta-next`, and it targets the exact `hypertext` version `sorta-next` pins.
++//!
++//! What differs from upstream (the full diff is `hypertext-macros-0.12.1.patch`):
++//!
++//! - Component tags (`<Card title="x">...</Card>`) build their props through a builder, so a
++//!   `#[component]` from `sorta-next` can have optional props with defaults, and a missing
++//!   or unknown prop is a compile error at the tag.
++//! - Clearer compile errors for markup mistakes: JSX-style `{...}` braces, unclosed and
++//!   mismatched tags, inline `<script>` code and `on*` handler attributes, `javascript:` URLs.
++//! - Generated code reaches the `hypertext` runtime through `sorta_next`, so a site needs
++//!   no direct `hypertext` dependency.
++//!
++//! The syntax itself is upstream's: see the
++//! [hypertext documentation](https://docs.rs/hypertext/0.12.1/hypertext/).
+ 
+ mod component;
+ mod derive;
+@@ -12,31 +30,37 @@
+ use self::html::{Document, Maud, Rsx, Syntax};
+ use crate::{component::ComponentArgs, html::generate::Context};
+ 
++/// Renders maud-syntax markup lazily, moving captured values in.
+ #[proc_macro]
+ pub fn maud(tokens: proc_macro::TokenStream) -> proc_macro::TokenStream {
+     lazy::<Maud>(tokens, true)
+ }
+ 
++/// Like [`maud!`](macro@maud), borrowing captured values instead of moving them.
+ #[proc_macro]
+ pub fn maud_borrow(tokens: proc_macro::TokenStream) -> proc_macro::TokenStream {
+     lazy::<Maud>(tokens, false)
+ }
+ 
++/// Renders JSX-like markup lazily, moving captured values in: `rsx! { <p>(name)</p> }`.
+ #[proc_macro]
+ pub fn rsx(tokens: proc_macro::TokenStream) -> proc_macro::TokenStream {
+     lazy::<Rsx>(tokens, true)
+ }
+ 
++/// Like [`rsx!`](macro@rsx), borrowing captured values instead of moving them.
+ #[proc_macro]
+ pub fn rsx_borrow(tokens: proc_macro::TokenStream) -> proc_macro::TokenStream {
+     lazy::<Rsx>(tokens, false)
+ }
+ 
++/// Renders maud-syntax markup with no dynamic parts to a `Raw` string literal at compile time.
+ #[proc_macro]
+ pub fn maud_static(tokens: proc_macro::TokenStream) -> proc_macro::TokenStream {
+     static_::<Maud>(tokens)
+ }
+ 
++/// Renders rsx markup with no dynamic parts to a `Raw` string literal at compile time.
+ #[proc_macro]
+ pub fn rsx_static(tokens: proc_macro::TokenStream) -> proc_macro::TokenStream {
+     static_::<Rsx>(tokens)
+@@ -60,11 +84,13 @@
+         .into()
+ }
+ 
++/// Renders an attribute value lazily, moving captured values in.
+ #[proc_macro]
+ pub fn attribute(tokens: proc_macro::TokenStream) -> proc_macro::TokenStream {
+     attribute_lazy(tokens, true)
+ }
+ 
++/// Like [`attribute!`](macro@attribute), borrowing captured values.
+ #[proc_macro]
+ pub fn attribute_borrow(tokens: proc_macro::TokenStream) -> proc_macro::TokenStream {
+     attribute_lazy(tokens, false)
+@@ -76,6 +102,7 @@
+         .into()
+ }
+ 
++/// Renders a static attribute value at compile time.
+ #[proc_macro]
+ pub fn attribute_static(tokens: proc_macro::TokenStream) -> proc_macro::TokenStream {
+     html::generate::literal::<Nodes<AttributeValueNode>>(tokens.into())
+@@ -83,6 +110,7 @@
+         .into()
+ }
+ 
++/// Derives `Renderable` for a struct from a `#[rsx(...)]`, `#[maud(...)]` or `#[attribute(...)]` template.
+ #[proc_macro_derive(Renderable, attributes(maud, rsx, attribute))]
+ pub fn derive_renderable(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+     derive::renderable(parse_macro_input!(input as DeriveInput))
+@@ -90,6 +118,8 @@
+         .into()
+ }
+ 
++/// Upstream's `#[component]`. Sites use `sorta_next::component` instead, which supports
++/// optional props; this one is kept so the fork stays a superset of upstream.
+ #[proc_macro_attribute]
+ pub fn component(attr: TokenStream, item: TokenStream) -> TokenStream {
+     let attr = parse_macro_input!(attr as ComponentArgs);

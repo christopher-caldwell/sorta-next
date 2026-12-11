@@ -856,7 +856,8 @@ pub const INLINE_DATA_SCRIPT_TYPES: &[&str] = &["application/json", "application
 /// Attributes whose literal value is a URL a browser would navigate to or load.
 const URL_ATTRIBUTES: &[&str] = &["href", "src", "action", "formaction"];
 
-const ESCAPE_HATCH: &str = "To emit it anyway, deliberately, write the markup in `Raw::dangerously_create(...)`.";
+const ESCAPE_HATCH: &str =
+    "To emit it anyway, deliberately, write the markup in `Raw::dangerously_create(...)`.";
 
 impl Attribute {
     fn name_string(&self) -> String {
@@ -864,7 +865,10 @@ impl Attribute {
     }
 
     fn name_span(&self) -> Span {
-        self.name.lits().first().map_or_else(Span::call_site, LitStr::span)
+        self.name
+            .lits()
+            .first()
+            .map_or_else(Span::call_site, LitStr::span)
     }
 
     /// The value, if it is written as a literal (`"..."`, or unquoted text).
@@ -875,7 +879,9 @@ impl Attribute {
         fn literal(node: &AttributeValueNode) -> Option<String> {
             match node {
                 AttributeValueNode::Literal(lit) => Some(lit.lit_str().value()),
-                AttributeValueNode::Group(Group(Nodes(nodes))) => nodes.iter().map(literal).collect(),
+                AttributeValueNode::Group(Group(Nodes(nodes))) => {
+                    nodes.iter().map(literal).collect()
+                }
                 _ => None,
             }
         }
@@ -897,38 +903,61 @@ pub fn check_no_inline_script(element: &UnquotedName, attrs: &[Attribute]) -> sy
                 ),
             ));
         }
-        if URL_ATTRIBUTES.contains(&name.as_str()) {
-            if let Some(url) = attr.literal_value() {
-                // Browsers drop tabs, newlines and leading spaces or controls before the scheme.
-                let scheme: String = url.chars().filter(|c| !c.is_ascii_whitespace() && !c.is_control()).collect();
-                if scheme.to_ascii_lowercase().starts_with("javascript:") {
-                    return Err(syn::Error::new(
-                        attr.name_span(),
-                        format!(
-                            "a `javascript:` URL in `{name}` is inline script, which a Content-Security-Policy without \
-                             'unsafe-inline' blocks: use a real URL (or a `<button type=\"button\">`) and put the code in a \
-                             `.js` file under `scripts/`, loaded with `<script type=\"module\" src=(scripts::NAME)></script>`. \
-                             {ESCAPE_HATCH}"
-                        ),
-                    ));
-                }
+        if URL_ATTRIBUTES.contains(&name.as_str())
+            && let Some(url) = attr.literal_value()
+        {
+            // Browsers drop tabs, newlines and leading spaces or controls before the scheme.
+            let scheme: String = url
+                .chars()
+                .filter(|c| !c.is_ascii_whitespace() && !c.is_control())
+                .collect();
+            if scheme.to_ascii_lowercase().starts_with("javascript:") {
+                return Err(syn::Error::new(
+                    attr.name_span(),
+                    format!(
+                        "a `javascript:` URL in `{name}` is inline script, which a Content-Security-Policy without \
+                         'unsafe-inline' blocks: use a real URL (or a `<button type=\"button\">`) and put the code in a \
+                         `.js` file under `scripts/`, loaded with `<script type=\"module\" src=(scripts::NAME)></script>`. \
+                         {ESCAPE_HATCH}"
+                    ),
+                ));
             }
         }
     }
     if element.display_string().eq_ignore_ascii_case("script") {
-        let find = |wanted: &str| attrs.iter().find(|attr| attr.name_string().eq_ignore_ascii_case(wanted));
+        let find = |wanted: &str| {
+            attrs
+                .iter()
+                .find(|attr| attr.name_string().eq_ignore_ascii_case(wanted))
+        };
         if find("src").is_none() {
-            let kind = find("type").and_then(Attribute::literal_value).map(|kind| kind.trim().to_ascii_lowercase());
-            if !kind.as_deref().is_some_and(|kind| INLINE_DATA_SCRIPT_TYPES.contains(&kind)) {
-                let shown = kind.map_or_else(|| "no `type`".to_owned(), |kind| format!("`type=\"{kind}\"`"));
+            let kind = find("type")
+                .and_then(Attribute::literal_value)
+                .map(|kind| kind.trim().to_ascii_lowercase());
+            if !kind
+                .as_deref()
+                .is_some_and(|kind| INLINE_DATA_SCRIPT_TYPES.contains(&kind))
+            {
+                let shown = kind.map_or_else(
+                    || "no `type`".to_owned(),
+                    |kind| format!("`type=\"{kind}\"`"),
+                );
                 return Err(syn::Error::new(
-                    element.spans().first().copied().unwrap_or_else(Span::call_site),
+                    element
+                        .spans()
+                        .first()
+                        .copied()
+                        .unwrap_or_else(Span::call_site),
                     format!(
                         "a `<script>` without `src` ({shown}) is inline script, which a Content-Security-Policy without \
                          'unsafe-inline' blocks: put the code in a `.js` file under `scripts/` and write \
                          `<script type=\"module\" src=(scripts::NAME)></script>`. Inline data is allowed with a literal \
                          `type` of {}. {ESCAPE_HATCH}",
-                        INLINE_DATA_SCRIPT_TYPES.iter().map(|kind| format!("\"{kind}\"")).collect::<Vec<_>>().join(" or ")
+                        INLINE_DATA_SCRIPT_TYPES
+                            .iter()
+                            .map(|kind| format!("\"{kind}\""))
+                            .collect::<Vec<_>>()
+                            .join(" or ")
                     ),
                 ));
             }

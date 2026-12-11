@@ -32,7 +32,10 @@ const VOID_ELEMENTS: &[&str] = &[
 ];
 
 fn first_span(spans: &[proc_macro2::Span]) -> proc_macro2::Span {
-    spans.first().copied().unwrap_or_else(proc_macro2::Span::call_site)
+    spans
+        .first()
+        .copied()
+        .unwrap_or_else(proc_macro2::Span::call_site)
 }
 
 fn never_closed(name: &str, span: proc_macro2::Span, component: bool) -> syn::Error {

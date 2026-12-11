@@ -1,4 +1,6 @@
-//! The build half of the experiment: turns the files under `src/app` into an axum `Router`.
+//! The `build.rs` half of [sorta-next](https://docs.rs/sorta-next): turns the files under a
+//! site's `src/app` into an axum `Router`, and embeds its stylesheet and client scripts.
+//! The guide is `CONVENTIONS.md` in the sorta-next repository and package.
 //!
 //! Call [`generate`] from `build.rs`, then include the result:
 //!

@@ -45,50 +45,95 @@ _verify asset file sums:
         exit 1
     fi
 
-# Run a site or variant and rebuild on save: just dev calendar | maud | rsx | askama | minijinja
+# The published crates, in dependency order.
+crates := "sorta-next-rsx sorta-next-macros sorta-next-build sorta-next"
+packages := "-p sorta-next-rsx -p sorta-next-macros -p sorta-next-build -p sorta-next"
+# The oldest Rust the crates support: keep in step with `rust-version` in Cargo.toml.
+msrv := "1.88.0"
+
+# Everything CI runs, in order: formatting, lints, tests (with the compile-fail tests on
+# the pinned toolchain), the no-[patch] acceptance site, docs, packaging.
+check: fmt-check clippy test acceptance docs package
+
+fmt:
+    cargo fmt --all
+
+fmt-check:
+    cargo fmt --all --check
+
+clippy:
+    cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+test:
+    cargo test --workspace --all-features
+
+# A new site outside this workspace, depending only on sorta-next and sorta-next-build by
+# path, with no [patch]: it must build, pass its tests, and serve a page.
+acceptance:
+    tests/acceptance/run.sh
+
+# The API docs, as docs.rs will build them, with warnings as errors.
+docs:
+    RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features {{packages}}
+
+# Package every crate as crates.io would receive it, and build each package from its
+# tarball (cargo resolves the not-yet-published sibling crates from the packages it made).
+package:
+    cargo package --quiet --allow-dirty {{packages}}
+    @for c in {{crates}}; do printf '%-18s %s\n' "$c" "$(cargo package --allow-dirty --list -p $c | wc -l | tr -d ' ') files, $(du -h target/package/$c-0.0.1.crate | cut -f1)"; done
+
+# The crates build and their tests pass on the minimum supported Rust (the compile-fail
+# tests skip themselves: their messages are recorded for the pinned compiler).
+msrv:
+    rustup toolchain install {{msrv}} --profile minimal --no-self-update
+    cargo +{{msrv}} test --all-features {{packages}}
+
+# RustSec advisories for every dependency in Cargo.lock (needs cargo-deny).
+audit:
+    cargo deny check advisories
+
+# Run an example and rebuild on save: just dev calendar | notes (needs cargo-watch).
 dev name="calendar":
+    cargo watch -q -w crates -w examples/{{name}} -x "run -q -p {{name}}"
+
+# Show the router generated from an example's src/app.
+routes name="notes":
+    cargo build -q -p {{name}} && cat target/debug/build/{{name}}-*/out/routes.rs
+
+# Rewrite crates/sorta-next-rsx/hypertext-macros-0.12.1.patch, the record of how the fork
+# differs from upstream, after editing crates/sorta-next-rsx/src.
+rsx-diff version="0.12.1":
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ -d "sites/{{name}}" ]; then dir="sites/{{name}}"; package="{{name}}"; else dir="variants/{{name}}"; package="demo-{{name}}"; fi
-    exec cargo watch -q -w crates -w "$dir" -x "run -q -p $package"
-
-# Run all four variants side by side on ports 4001-4004.
-all:
-    cargo build --workspace
-    for v in maud rsx askama minijinja; do ./target/debug/demo-$v & done; wait
-
-# Show the router generated from a variant's src/app.
-routes variant="maud":
-    cargo build -q -p demo-{{variant}} && cat target/debug/build/demo-{{variant}}-*/out/routes.rs
-
-# Re-create vendor/hypertext-macros from a released version plus vendor/hypertext-macros.patch.
-# For upgrading hypertext: bump it in Cargo.toml, run `cargo fetch`, then this with the new
-# version. If the patch no longer applies, `patch` says which hunks to redo by hand.
-vendor-hypertext version="0.12.1":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    crate="$(ls "${CARGO_HOME:-$HOME/.cargo}"/registry/cache/*/hypertext-macros-{{version}}.crate 2>/dev/null | head -1)"
-    if [ -z "$crate" ]; then
-        echo "hypertext-macros {{version}} is not in cargo's cache. Set hypertext to that version in Cargo.toml and run 'cargo fetch' first." >&2
-        exit 1
-    fi
     work="$(mktemp -d)"
     trap 'rm -rf "$work"' EXIT
-    tar -xzf "$crate" -C "$work"
-    (cd "$work/hypertext-macros-{{version}}" && patch -p1 --no-backup-if-mismatch < "{{justfile_directory()}}/vendor/hypertext-macros.patch")
-    rm -rf vendor/hypertext-macros
-    mv "$work/hypertext-macros-{{version}}" vendor/hypertext-macros
-    echo "vendor/hypertext-macros is {{version}} with the pages patch. Run 'cargo test --workspace'."
-
-# After editing vendor/hypertext-macros by hand: rewrite the patch file from it.
-vendor-hypertext-diff version="0.12.1":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    crate="$(ls "${CARGO_HOME:-$HOME/.cargo}"/registry/cache/*/hypertext-macros-{{version}}.crate | head -1)"
-    work="$(mktemp -d)"
-    trap 'rm -rf "$work"' EXIT
-    tar -xzf "$crate" -C "$work"
+    just _upstream-macros {{version}} "$work"
     mv "$work/hypertext-macros-{{version}}" "$work/a"
-    mkdir "$work/b" && cp -R vendor/hypertext-macros/src "$work/b/src"
-    (cd "$work" && diff -ru a/src b/src > "{{justfile_directory()}}/vendor/hypertext-macros.patch") || true
-    echo "vendor/hypertext-macros.patch: $(grep -c '^@@' vendor/hypertext-macros.patch) hunks"
+    mkdir "$work/b" && cp -R crates/sorta-next-rsx/src "$work/b/src"
+    (cd "$work" && LC_ALL=C diff -ruN a/src b/src | sed -E 's/^((\+\+\+|---) [^	]*)	.*/\1/' > "{{justfile_directory()}}/crates/sorta-next-rsx/hypertext-macros-{{version}}.patch") || true
+    echo "crates/sorta-next-rsx/hypertext-macros-{{version}}.patch: $(grep -c '^@@' crates/sorta-next-rsx/hypertext-macros-{{version}}.patch) hunks"
+
+# Re-fork the macros from another hypertext-macros release: upstream's src plus the
+# recorded patch. Then set `hypertext = "=<version>"` in crates/sorta-next/Cargo.toml,
+# rename the patch file, and run `just check`. Hunks that no longer apply are reported.
+rsx-refork version from="0.12.1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    just _upstream-macros {{version}} "$work"
+    (cd "$work/hypertext-macros-{{version}}" && patch -p1 --no-backup-if-mismatch < "{{justfile_directory()}}/crates/sorta-next-rsx/hypertext-macros-{{from}}.patch")
+    rm -rf crates/sorta-next-rsx/src
+    cp -R "$work/hypertext-macros-{{version}}/src" crates/sorta-next-rsx/src
+    echo "crates/sorta-next-rsx/src is hypertext-macros {{version}} with the fork's changes."
+
+# Unpack upstream hypertext-macros <version> into <dir>, downloading it if cargo has not.
+_upstream-macros version dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    crate="$(ls "${CARGO_HOME:-$HOME/.cargo}"/registry/cache/*/hypertext-macros-{{version}}.crate 2>/dev/null | head -1 || true)"
+    if [ -z "$crate" ]; then
+        crate="{{dir}}/upstream.crate"
+        curl --fail --location --silent --show-error --proto '=https' -o "$crate" "https://static.crates.io/crates/hypertext-macros/hypertext-macros-{{version}}.crate"
+    fi
+    tar -xzf "$crate" -C "{{dir}}"

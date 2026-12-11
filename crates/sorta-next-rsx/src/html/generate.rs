@@ -452,7 +452,9 @@ impl ToTokens for AttributeCheckKind {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         match self {
             Self::Normal => quote!(::sorta_next::__private::hypertext::validation::Attribute),
-            Self::Namespace => quote!(::sorta_next::__private::hypertext::validation::AttributeNamespace),
+            Self::Namespace => {
+                quote!(::sorta_next::__private::hypertext::validation::AttributeNamespace)
+            }
             Self::Symbol => quote!(::sorta_next::__private::hypertext::validation::AttributeSymbol),
         }
         .to_tokens(tokens);

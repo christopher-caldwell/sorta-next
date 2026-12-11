@@ -32,8 +32,9 @@ pub struct Fetched {
 /// Panics if `path` is not a valid URI (it is a constant in the code), or if the body cannot
 /// be read (a page's never fails).
 pub async fn fetch(router: &Router, path: &str) -> Fetched {
-    let request =
-        Request::get(path).body(Body::empty()).unwrap_or_else(|_| panic!("sorta_next::fetch: {path:?} is not a valid URI"));
+    let request = Request::get(path)
+        .body(Body::empty())
+        .unwrap_or_else(|_| panic!("sorta_next::fetch: {path:?} is not a valid URI"));
     send(router, request).await
 }
 

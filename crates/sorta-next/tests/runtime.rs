@@ -250,8 +250,10 @@ async fn require_returns_the_value_the_page_gave() {
 
 #[tokio::test]
 async fn require_panics_naming_the_type_the_path_and_the_fix() {
-    let router =
-        sorta_next::with_layout(Router::new().route("/listings/{id}", get(|| async { Page::new("x", "x") })), shell_layout);
+    let router = sorta_next::with_layout(
+        Router::new().route("/listings/{id}", get(|| async { Page::new("x", "x") })),
+        shell_layout,
+    );
     let fetch = tokio::spawn(async move { testing::get(&router, "/listings/7").await });
     let message = *fetch.await.unwrap_err().into_panic().downcast::<String>().unwrap();
     assert!(message.contains("/listings/7"), "{message}");

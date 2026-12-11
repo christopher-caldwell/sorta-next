@@ -4,6 +4,7 @@ version = "0.0.1"
 edition.workspace = true
 rust-version.workspace = true
 license = "MIT"
+documentation = "https://docs.rs/sorta-next"
 description = "A small file-routed HTML framework on axum: pages, layouts, checked rsx! components, forms as handlers, static export."
 readme = "README.md"
 keywords = ["web", "axum", "html", "ssr", "file-routing"]
@@ -49,3 +50,6 @@ brotli = "9"
 flate2 = "1"
 httpdate = "1"
 tower-http = { version = "0.7", features = ["set-header"] }
+
+[package.metadata.docs.rs]
+all-features = true

@@ -1,8 +1,30 @@
-//! The runtime half of the experiment: what a page returns, and how a `layout.rs` wraps it.
+//! A small file-routed HTML framework on [axum]: files under a site's `src/app` become
+//! routes, `layout.rs` files wrap them, and markup is written in [`rsx!`] with compile-checked
+//! [`#[component]`](macro@component)s. Everything else (state, forms, JSON, middleware) is
+//! plain axum.
 //!
-//! A page is an ordinary axum handler that returns a [`Page`]. A layout is a plain function
-//! from the page's [`Meta`] and its rendered HTML to the wrapped HTML. Neither knows which
-//! templating engine made the string.
+//! **The guide is `CONVENTIONS.md`**, at the root of the repository and included in this
+//! crate's package: it is short, and it is the whole API, with the patterns a site uses. These
+//! docs are the reference for each item.
+//!
+//! A site uses three crates: this one, [`sorta-next-build`](https://docs.rs/sorta-next-build)
+//! from its `build.rs` (the router from `src/app`, the stylesheet, client scripts), and, in
+//! tests, this crate's `testing` feature. The pieces here:
+//!
+//! - [`Page`], [`Meta`] and [`Layout`]: what a page returns, and what layouts see and return.
+//! - [`prelude`]: `use sorta_next::prelude::*;` at the top of every page and component file.
+//! - [`assets`]: serving the hashed stylesheet and scripts `sorta-next-build` embedded.
+//! - [`compression()`], [`export`] and [`exported`]: compressing rendered pages, writing
+//!   `.prerender()` pages to files at build time, and serving those files.
+//! - [`fetch()`] and `testing`: requests through the router in-process.
+//!
+//! Status: 0.0.1. The API may change in any release before 0.1.
+//!
+//! # Features
+//!
+//! - `compression` (default): [`compression()`], the response compression layer.
+//! - `export`: [`export`], for a site's `export` subcommand.
+//! - `testing`: `sorta_next::testing`, for `[dev-dependencies]` only.
 
 use axum::{
     Router,
@@ -13,6 +35,11 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 
+/// The `hypertext` runtime `rsx!` renders with, at the exact version the macros target. For
+/// the rare item the prelude leaves out, such as `hypertext::validation::Attribute` when
+/// declaring a library's attributes (CONVENTIONS, "When the compiler says"); a site
+/// never depends on `hypertext` itself.
+pub use hypertext;
 pub use sorta_next_macros::component;
 pub use sorta_next_rsx::{maud, maud_borrow, rsx, rsx_borrow};
 

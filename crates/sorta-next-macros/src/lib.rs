@@ -1,4 +1,5 @@
-//! `#[component]`: turns a function into a `<Tag>` for `rsx!`.
+//! `#[component]` for [sorta-next](https://docs.rs/sorta-next): turns a function into a
+//! `<Tag>` for `rsx!`. Use it as `sorta_next::component` (it is in `sorta_next::prelude`).
 //!
 //! ```ignore
 //! #[component]
@@ -16,7 +17,7 @@
 //! and an editor's hover show it at the tag.
 //!
 //! It generates a struct named after the function in PascalCase, with a builder that the
-//! patched `rsx!` calls. A missing required prop, an unknown prop, or a prop of the wrong
+//! forked `rsx!` (sorta-next-rsx) calls. A missing required prop, an unknown prop, or a prop of the wrong
 //! type is a compile error at the tag. The builder is generated here, not by a builder crate,
 //! so that those errors can name the tag and the prop.
 //!

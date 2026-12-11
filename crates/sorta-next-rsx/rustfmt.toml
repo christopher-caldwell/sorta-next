@@ -1,0 +1,2 @@
+# Upstream hypertext-macros style (rustfmt defaults), so the fork diffs cleanly against it.
+edition = "2024"
