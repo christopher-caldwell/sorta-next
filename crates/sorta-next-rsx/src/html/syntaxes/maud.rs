@@ -97,7 +97,7 @@ impl Parse for Element<Maud> {
             },
             body: input.parse()?,
         };
-        // PATCHED: no inline script (see `check_no_inline_script`).
+        // Changed in sorta-next-rsx: no inline script (see `check_no_inline_script`).
         crate::html::check_no_inline_script(&element.name, &element.attrs)?;
         Ok(element)
     }

@@ -76,9 +76,9 @@ fn renderable_element(input: &DeriveInput) -> syn::Result<Option<TokenStream>> {
     let buffer_ident = Generator::buffer_ident();
     let output = quote! {
         #[automatically_derived]
-        impl #impl_generics ::hypertext::Renderable for #name #ty_generics #where_clause {
-            fn render_to(&self, #buffer_ident: &mut ::hypertext::Buffer) {
-                ::hypertext::Renderable::render_to(&#lazy, #buffer_ident);
+        impl #impl_generics ::sorta_next::__private::hypertext::Renderable for #name #ty_generics #where_clause {
+            fn render_to(&self, #buffer_ident: &mut ::sorta_next::__private::hypertext::Buffer) {
+                ::sorta_next::__private::hypertext::Renderable::render_to(&#lazy, #buffer_ident);
             }
         }
     };
@@ -119,13 +119,13 @@ fn attribute_renderable(input: &DeriveInput) -> syn::Result<Option<TokenStream>>
     let context_marker = Context::AttributeValue.marker_type();
     let output = quote! {
         #[automatically_derived]
-        impl #impl_generics ::hypertext::Renderable<#context_marker> for #name #ty_generics
+        impl #impl_generics ::sorta_next::__private::hypertext::Renderable<#context_marker> for #name #ty_generics
             #where_clause {
             fn render_to(
                 &self,
-                #buffer_ident: &mut ::hypertext::AttributeBuffer,
+                #buffer_ident: &mut ::sorta_next::__private::hypertext::AttributeBuffer,
             ) {
-                ::hypertext::Renderable::render_to(
+                ::sorta_next::__private::hypertext::Renderable::render_to(
                     &#lazy,
                     #buffer_ident,
                 );

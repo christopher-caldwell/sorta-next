@@ -20,7 +20,7 @@ impl<S: Syntax> Generate for Component<S> {
     const CONTEXT: Context = Context::Node;
 
     fn generate(&self, g: &mut Generator) {
-        // PATCHED for the pages experiment. Upstream builds the component with a struct
+        // Changed in sorta-next-rsx. Upstream builds the component with a struct
         // literal (`Name { prop: value, children, ..Default::default() }`), which cannot
         // combine defaulted props with children. This calls a compile-time-checked builder
         // instead: `Name::builder().prop(value).children(..).build()`. A trailing `..` is
@@ -41,8 +41,8 @@ impl<S: Syntax> Generate for Component<S> {
                 });
 
                 let lazy = quote! {
-                    ::hypertext::Lazy::dangerously_create(
-                        |#buffer_ident: &mut ::hypertext::Buffer|
+                    ::sorta_next::__private::hypertext::Lazy::dangerously_create(
+                        |#buffer_ident: &mut ::sorta_next::__private::hypertext::Buffer|
                             #block
                     )
                 };
@@ -80,7 +80,7 @@ impl ComponentAttribute {
             ComponentAttributeValue::Expr(expr) => {
                 let mut tokens = TokenStream::new();
 
-                // PATCHED: the value is now a method argument, so it needs no parentheses.
+                // Changed in sorta-next-rsx: the value is now a method argument, so it needs no parentheses.
                 expr.expr.to_tokens(&mut tokens);
 
                 tokens
@@ -93,7 +93,7 @@ impl Parse for ComponentAttribute {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let name: Ident = input.parse()?;
         input.parse::<Token![=]>()?;
-        // PATCHED: `attr=[option]` is how an element attribute takes an `Option`.
+        // Changed in sorta-next-rsx: `attr=[option]` is how an element attribute takes an `Option`.
         if input.peek(syn::token::Bracket) {
             return Err(input.error(format!(
                 "a component prop does not take `[...]`: to pass an `Option`, write `maybe_{name}=(value)`; `{name}=` takes the value inside it"
@@ -128,7 +128,7 @@ impl Parse for ComponentAttributeValue {
         } else if lookahead.peek(Paren) {
             input.parse().map(Self::Expr)
         } else if input.peek(syn::token::Brace) {
-            // PATCHED: `{ "a" (b) }` builds an HTML attribute, not a component prop.
+            // Changed in sorta-next-rsx: `{ "a" (b) }` builds an HTML attribute, not a component prop.
             Err(input.error(
                 "a component prop takes a literal, a variable or `(expr)`: write `(format!(...))` instead of `{ ... }`",
             ))

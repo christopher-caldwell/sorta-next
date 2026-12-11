@@ -57,7 +57,7 @@ impl UnquotedName {
         )
     }
 
-    /// PATCHED for the pages experiment: the name as written, for error messages.
+    /// Changed in sorta-next-rsx: the name as written, for error messages.
     pub fn display_string(&self) -> String {
         self.0.iter().map(ToString::to_string).collect()
     }

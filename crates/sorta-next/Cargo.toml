@@ -1,13 +1,25 @@
 [package]
 name = "sorta-next"
-edition = "2024"
-version = "0.0.0"
-publish = false
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+description = "A small file-routed HTML framework on axum: pages, layouts, checked rsx! components, forms as handlers, static export."
+readme = "README.md"
+keywords = ["web", "axum", "html", "ssr", "file-routing"]
+categories = ["web-programming::http-server", "template-engine"]
+include = ["src/**/*.rs", "README.md", "LICENSE", "CONVENTIONS.md"]
 
 [dependencies]
 axum = "0.8"
-hypertext = "0.12"
-sorta-next-macros = { version = "0.0.0", path = "../sorta-next-macros" }
+# The rendering runtime. Pinned exactly: sorta-next-rsx is a fork of hypertext-macros 0.12.1,
+# and the code it generates calls hypertext's macro-facing items (`Lazy::dangerously_create`,
+# `Buffer`, `context`, `validation`), which upstream changes in step with its own macro crate,
+# not under semver for other macro crates. Raise this only together with a re-fork of the
+# macros (`just rsx-refork`).
+hypertext = "=0.12.1"
+sorta-next-macros = { version = "=0.0.1", path = "../sorta-next-macros" }
+sorta-next-rsx = { version = "=0.0.1", path = "../sorta-next-rsx" }
 # `sorta_next::exported`: reading exported files and dating them.
 tokio = { version = "1", features = ["fs"] }
 httpdate = "1"

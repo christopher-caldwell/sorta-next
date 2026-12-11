@@ -27,8 +27,8 @@ pub fn lazy<T: Parse + Generate>(tokens: TokenStream, move_: bool) -> syn::Resul
     let marker_ident = T::CONTEXT.marker_type();
 
     Ok(quote! {
-        ::hypertext::Lazy::<_, #marker_ident>::dangerously_create(
-            #move_token |#buffer_ident: &mut ::hypertext::Buffer<#marker_ident>| {
+        ::sorta_next::__private::hypertext::Lazy::<_, #marker_ident>::dangerously_create(
+            #move_token |#buffer_ident: &mut ::sorta_next::__private::hypertext::Buffer<#marker_ident>| {
 
                 #block
             }
@@ -46,7 +46,7 @@ pub fn literal<T: Parse + Generate>(tokens: TokenStream) -> syn::Result<TokenStr
     let marker_ident = T::CONTEXT.marker_type();
 
     Ok(quote! {
-        ::hypertext::Raw::<_, #marker_ident>::dangerously_create(#literal)
+        ::sorta_next::__private::hypertext::Raw::<_, #marker_ident>::dangerously_create(#literal)
     })
 }
 
@@ -211,7 +211,7 @@ impl Generator {
         paren_token.surround(&mut paren_expr, |tokens| expr.to_tokens(tokens));
         let reference = quote_spanned!(paren_token.span=> &);
         self.push_stmt(quote! {
-            ::hypertext::Renderable::render_to(
+            ::sorta_next::__private::hypertext::Renderable::render_to(
                 #reference #paren_expr,
                 #buffer_expr
             );
@@ -262,7 +262,7 @@ impl Context {
             Self::AttributeValue => Ident::new("AttributeValue", Span::mixed_site()),
         };
 
-        quote!(::hypertext::context::#ident)
+        quote!(::sorta_next::__private::hypertext::context::#ident)
     }
 }
 
@@ -310,8 +310,8 @@ impl ToTokens for Checks {
 
                 #[doc(hidden)]
                 fn check_element<
-                    K: ::hypertext::validation::ElementKind
-                >(_: impl ::hypertext::validation::Element<Kind = K>) {}
+                    K: ::sorta_next::__private::hypertext::validation::ElementKind
+                >(_: impl ::sorta_next::__private::hypertext::validation::Element<Kind = K>) {}
 
                 #(#checks)*
             };
@@ -408,8 +408,8 @@ pub enum ElementKind {
 impl ToTokens for ElementKind {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         match self {
-            Self::Normal => quote!(::hypertext::validation::Normal),
-            Self::Void => quote!(::hypertext::validation::Void),
+            Self::Normal => quote!(::sorta_next::__private::hypertext::validation::Normal),
+            Self::Void => quote!(::sorta_next::__private::hypertext::validation::Void),
         }
         .to_tokens(tokens);
     }
@@ -451,9 +451,9 @@ pub enum AttributeCheckKind {
 impl ToTokens for AttributeCheckKind {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         match self {
-            Self::Normal => quote!(::hypertext::validation::Attribute),
-            Self::Namespace => quote!(::hypertext::validation::AttributeNamespace),
-            Self::Symbol => quote!(::hypertext::validation::AttributeSymbol),
+            Self::Normal => quote!(::sorta_next::__private::hypertext::validation::Attribute),
+            Self::Namespace => quote!(::sorta_next::__private::hypertext::validation::AttributeNamespace),
+            Self::Symbol => quote!(::sorta_next::__private::hypertext::validation::AttributeSymbol),
         }
         .to_tokens(tokens);
     }

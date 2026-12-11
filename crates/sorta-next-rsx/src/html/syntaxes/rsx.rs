@@ -22,7 +22,7 @@ custom_punctuation!(FragmentClose, </>);
 custom_punctuation!(OpenTagSolidusEnd, />);
 custom_punctuation!(CloseTagStart, </);
 
-// PATCHED for the pages experiment. Upstream treats any tag without a matching closing tag
+// Changed in sorta-next-rsx. Upstream treats any tag without a matching closing tag
 // as a void element followed by siblings, so a forgotten `</p>` surfaces as a type error
 // about `Element::Kind`. These report the tag instead. Only HTML's own void elements may be
 // written without `/>`.
@@ -149,7 +149,7 @@ impl ElementNode<Rsx> {
         while !(input.peek(Token![>]) || (input.peek(OpenTagSolidusEnd))) {
             attrs.push(input.parse()?);
         }
-        // PATCHED: no inline script (see `check_no_inline_script`).
+        // Changed in sorta-next-rsx: no inline script (see `check_no_inline_script`).
         crate::html::check_no_inline_script(&name, &attrs)?;
 
         let solidus = input.parse::<Option<Token![/]>>()?;
@@ -223,7 +223,7 @@ impl ElementNode<Rsx> {
 
 impl Parse for ElementNode<Rsx> {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        // PATCHED: a closing tag here has nothing to close (children loops stop before `</`).
+        // Changed in sorta-next-rsx: a closing tag here has nothing to close (children loops stop before `</`).
         if input.peek(CloseTagStart) && !input.peek(FragmentClose) {
             let fork = input.fork();
             fork.parse::<CloseTagStart>()?;
@@ -288,12 +288,12 @@ impl Parse for ElementNode<Rsx> {
                 ident.span(),
             ))))
         } else if input.peek(syn::token::Brace) {
-            // PATCHED: the JSX habit, or `if`/`for`/`match` written without `@`.
+            // Changed in sorta-next-rsx: the JSX habit, or `if`/`for`/`match` written without `@`.
             Err(input.error(
                 "`{` is not valid here: write a value as `(expr)`, and control flow as `@if`, `@for` or `@match`",
             ))
         } else {
-            // PATCHED: almost always punctuation in unquoted text.
+            // Changed in sorta-next-rsx: almost always punctuation in unquoted text.
             Err(input.error(
                 "unexpected token: text with punctuation must be quoted (`\"Hello, world.\"`), and a value is written `(expr)`",
             ))

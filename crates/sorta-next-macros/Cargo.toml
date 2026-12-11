@@ -1,8 +1,14 @@
 [package]
 name = "sorta-next-macros"
-edition = "2024"
-version = "0.0.0"
-publish = false
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+description = "The #[component] attribute of sorta-next: functions as rsx! tags with checked, optional props."
+readme = "README.md"
+keywords = ["html", "rsx", "component", "macro", "sorta-next"]
+categories = ["template-engine", "web-programming"]
+include = ["src/**/*.rs", "README.md", "LICENSE"]
 
 [lib]
 proc-macro = true

@@ -178,7 +178,7 @@ impl<N: Node> DisplayExpr<N> {
                 self.paren_expr.to_tokens(tokens);
             });
 
-        quote!(::hypertext::#wrapper #new_paren_expr)
+        quote!(::sorta_next::__private::hypertext::#wrapper #new_paren_expr)
     }
 }
 
@@ -219,7 +219,7 @@ impl<N: Node> DebugExpr<N> {
                 self.expr.to_tokens(tokens);
             });
 
-        quote!(::hypertext::#wrapper #new_paren_expr)
+        quote!(::sorta_next::__private::hypertext::#wrapper #new_paren_expr)
     }
 }
 
@@ -845,7 +845,7 @@ impl Parse for Toggle {
     }
 }
 
-// PATCHED for the pages experiment: no inline script, checked at compile time. A strict
+// Changed in sorta-next-rsx: no inline script, checked at compile time. A strict
 // Content-Security-Policy (no 'unsafe-inline') blocks all three of these in the browser, where
 // nothing reports it but the console; here they fail the build with the fix.
 

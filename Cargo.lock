@@ -140,7 +140,6 @@ name = "calendar"
 version = "0.0.0"
 dependencies = [
  "axum",
- "hypertext",
  "insta",
  "serde",
  "sorta-next",
@@ -440,6 +439,8 @@ dependencies = [
 [[package]]
 name = "hypertext-macros"
 version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c120534b9d41bd317a5b111aacc38a34071d15df9462c0e21f6093ade3a03660"
 dependencies = [
  "html-escape",
  "proc-macro2",
@@ -547,7 +548,6 @@ name = "notes"
 version = "0.0.0"
 dependencies = [
  "axum",
- "hypertext",
  "insta",
  "serde",
  "sorta-next",
@@ -739,7 +739,7 @@ dependencies = [
 
 [[package]]
 name = "sorta-next"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "axum",
  "brotli",
@@ -748,6 +748,7 @@ dependencies = [
  "hypertext",
  "sorta-next",
  "sorta-next-macros",
+ "sorta-next-rsx",
  "tempfile",
  "tokio",
  "tower",
@@ -757,7 +758,7 @@ dependencies = [
 
 [[package]]
 name = "sorta-next-build"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "brotli",
  "flate2",
@@ -768,8 +769,18 @@ dependencies = [
 
 [[package]]
 name = "sorta-next-macros"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "sorta-next-rsx"
+version = "0.0.1"
+dependencies = [
+ "html-escape",
  "proc-macro2",
  "quote",
  "syn 2.0.119",

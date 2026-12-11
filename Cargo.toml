@@ -1,22 +1,15 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "examples/*"]
-exclude = ["vendor"]
 
 [workspace.package]
 edition = "2024"
-version = "0.0.0"
-publish = false
+# The oldest Rust that builds and tests every crate: `just msrv` checks it.
+rust-version = "1.88"
 
 [workspace.dependencies]
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 serde = { version = "1", features = ["derive"] }
-hypertext = "0.12"
-sorta-next = { path = "crates/sorta-next" }
-sorta-next-build = { path = "crates/sorta-next-build" }
-
-# The rsx macro with one change: component tags go through a builder (see
-# vendor/hypertext-macros/src/html/component.rs), so props can have defaults.
-[patch.crates-io]
-hypertext-macros = { path = "vendor/hypertext-macros" }
+sorta-next = { path = "crates/sorta-next", version = "0.0.1" }
+sorta-next-build = { path = "crates/sorta-next-build", version = "0.0.1" }

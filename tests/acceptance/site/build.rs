@@ -1,0 +1,5 @@
+fn main() {
+    sorta_next_build::generate();
+    sorta_next_build::stylesheet(&["styles/app.css"]);
+    sorta_next_build::scripts("scripts");
+}

@@ -1,8 +1,14 @@
 [package]
 name = "sorta-next-build"
-edition = "2024"
-version = "0.0.0"
-publish = false
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+description = "The build.rs half of sorta-next: the router from src/app, the hashed stylesheet and client scripts."
+readme = "README.md"
+keywords = ["web", "axum", "html", "file-routing", "build"]
+categories = ["web-programming", "development-tools::build-utils"]
+include = ["src/**/*.rs", "README.md", "LICENSE"]
 
 [dependencies]
 # The content hashes in asset URLs.

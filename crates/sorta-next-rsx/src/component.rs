@@ -99,9 +99,9 @@ pub fn generate(args: ComponentArgs, fn_item: &ItemFn) -> syn::Result<TokenStrea
         #vis struct #struct_name #ty_generics #struct_body
 
         #[automatically_derived]
-        impl #impl_generics ::hypertext::Renderable for #struct_name #ty_generics #where_clause {
-            fn render_to(&self, #buffer_ident: &mut ::hypertext::Buffer) {
-                ::hypertext::Renderable::render_to(
+        impl #impl_generics ::sorta_next::__private::hypertext::Renderable for #struct_name #ty_generics #where_clause {
+            fn render_to(&self, #buffer_ident: &mut ::sorta_next::__private::hypertext::Buffer) {
+                ::sorta_next::__private::hypertext::Renderable::render_to(
                     &#fn_name(#(
                         #field_refs self.#field_names
                     ),*),

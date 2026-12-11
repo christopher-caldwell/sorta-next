@@ -14,6 +14,11 @@ use axum::{
 };
 
 pub use sorta_next_macros::component;
+pub use sorta_next_rsx::{maud, maud_borrow, rsx, rsx_borrow};
+
+// So the paths `rsx!` and `#[component]` generate (`::sorta_next::...`) resolve in this
+// crate's own code and tests too.
+extern crate self as sorta_next;
 
 pub mod assets;
 #[cfg(feature = "compression")]
@@ -33,10 +38,13 @@ pub use fetch::{Fetched, fetch};
 
 /// Everything a page or component file needs: `use sorta_next::prelude::*;`
 pub mod prelude {
-    pub use hypertext::{Raw, Renderable, prelude::*, rsx_borrow};
-    // Named, so they win over the glob: our `#[component]`, and our element list (hypertext's
-    // plus SVG), which `rsx!` finds by the name `hypertext_elements`.
+    pub use hypertext::{Raw, prelude::*};
+    // Named, so they win over the glob (per namespace: the `Renderable` trait still comes from
+    // hypertext, its derive from sorta-next-rsx): the forked macros, our `#[component]`, and
+    // our element list (hypertext's plus SVG), which `rsx!` finds by the name
+    // `hypertext_elements`.
     pub use sorta_next_macros::component;
+    pub use sorta_next_rsx::{Renderable, attribute, attribute_borrow, maud, maud_borrow, rsx, rsx_borrow};
 
     pub use crate::{Layout, Meta, MetaProperty, Page, SvgAttributes, elements as hypertext_elements};
 }
