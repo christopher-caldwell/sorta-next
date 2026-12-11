@@ -51,6 +51,7 @@ brotli = "9"
 flate2 = "1"
 httpdate = "1"
 tower-http = { version = "0.7", features = ["set-header"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 [package.metadata.docs.rs]
 all-features = true

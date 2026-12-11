@@ -744,6 +744,7 @@ dependencies = [
  "axum",
  "brotli",
  "flate2",
+ "futures-util",
  "httpdate",
  "hypertext",
  "sorta-next",

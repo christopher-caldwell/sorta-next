@@ -3,7 +3,16 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
-## 0.0.1 (unreleased)
+## 0.1.0 (unreleased)
+
+Breaking changes are listed in MIGRATING.md, "Upgrading from 0.0.1 to 0.1.0".
+
+- `sorta_next::validators()`: the weak `ETag` and `304` of pages as a layer for any routes
+  (`robots.txt`, sitemaps, text routes). Same rules as pages, plus: GET and HEAD only, a body
+  of known length up to 4 MiB. Every 200 answer of a route under `src/app` gets it now, not
+  only a `Page`, and a POST's answer no longer does.
+
+## 0.0.1 (2026-12-11)
 
 First release. The API may change in any release before 0.1.
 

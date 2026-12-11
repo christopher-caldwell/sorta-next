@@ -1,5 +1,6 @@
-//! The validator the generated router gives every rendered page, `Page::header`, and
-//! `sorta_next::fetch`, against small routers built the way `app::router()` is.
+//! The validator the generated router gives every 200 answer, the public `validators()` layer
+//! for routes outside `src/app`, `Page::header`, and `sorta_next::fetch`, against small
+//! routers built the way `app::router()` is.
 
 use axum::{
     Router,
@@ -98,8 +99,11 @@ async fn only_200_pages_without_an_etag_of_their_own_are_validated() {
     assert_eq!(tagged.status, StatusCode::OK, "a page's own ETag is left to the page");
     assert_eq!(tagged.headers[header::ETAG], "\"mine\"");
 
+    // A response that is not a page (text, a file, JSON) from a route under `src/app` gets one too.
     let text = testing::get(&router, "/text").await;
-    assert!(!text.headers.contains_key(header::ETAG), "not a page");
+    assert!(text.headers[header::ETAG].to_str().unwrap().starts_with("W/\""), "not a page, still validated");
+    let tag = text.headers[header::ETAG].clone();
+    assert_eq!(testing::send(&router, request(Method::GET, "/text", Some(&tag))).await.status, StatusCode::NOT_MODIFIED);
 
     // A POST is never answered 304, whatever it sends.
     let posted = testing::send(&router, request(Method::POST, "/form", Some(&star))).await;
@@ -153,4 +157,76 @@ async fn fetch_returns_the_whole_document_as_bytes() {
     // A page that escaped the layouts is returned as it is: the panic is the tests' alone.
     let outside = Router::new().route("/", get(|| async { Page::new("Bare", "<p>bare</p>").into_response() }));
     assert_eq!(&sorta_next::fetch(&outside, "/").await.body[..], b"<p>bare</p>");
+}
+
+mod layer {
+    //! `sorta_next::validators()` on routes a site adds itself.
+    use axum::{body::Bytes, response::Response};
+    use futures_util::stream;
+    use sorta_next::testing::send;
+
+    use super::*;
+
+    fn routes() -> Router {
+        Router::new()
+            .route("/robots.txt", get(|| async { "User-agent: *\n" }))
+            .route("/moved", get(|| async { axum::response::Redirect::permanent("/robots.txt") }))
+            .route("/gone", get(|| async { (StatusCode::GONE, "gone") }))
+            .route("/own", get(|| async { ([(header::ETAG, "\"mine\"")], "own") }))
+            .route("/secret", get(|| async { ([(header::CACHE_CONTROL, "no-store")], "secret") }))
+            .route("/huge", get(|| async { Bytes::from(vec![b'x'; 5 * 1024 * 1024]) }))
+            .route(
+                "/stream",
+                get(|| async {
+                    let chunks = stream::iter([Ok::<_, std::convert::Infallible>(Bytes::from("a")), Ok(Bytes::from("b"))]);
+                    Response::new(Body::from_stream(chunks))
+                }),
+            )
+            .route("/form", axum::routing::post(|| async { "posted" }))
+            .layer(sorta_next::validators())
+    }
+
+    #[tokio::test]
+    async fn a_text_route_gets_a_weak_etag_and_a_304() {
+        let router = routes();
+        let first = testing::get(&router, "/robots.txt").await;
+        assert_eq!(first.status, StatusCode::OK);
+        assert_eq!(first.body, "User-agent: *\n");
+        let tag = first.headers[header::ETAG].clone();
+        assert!(tag.to_str().unwrap().starts_with("W/\""));
+        assert_eq!(first.headers[header::CONTENT_LENGTH], "14");
+        for method in [Method::GET, Method::HEAD] {
+            let again = send(&router, request(method, "/robots.txt", Some(&tag))).await;
+            assert_eq!(again.status, StatusCode::NOT_MODIFIED);
+            assert_eq!(again.body, "");
+            assert_eq!(again.headers[header::ETAG], tag);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_pages_rules_hold() {
+        let router = routes();
+        let star = HeaderValue::from_static("*");
+        for path in ["/moved", "/gone", "/secret"] {
+            let answer = send(&router, request(Method::GET, path, Some(&star))).await;
+            assert!(!answer.headers.contains_key(header::ETAG), "{path}");
+            assert_ne!(answer.status, StatusCode::NOT_MODIFIED, "{path}");
+        }
+        let own = send(&router, request(Method::GET, "/own", Some(&star))).await;
+        assert_eq!((own.status, own.headers[header::ETAG].to_str().unwrap()), (StatusCode::OK, "\"mine\""));
+        let posted = send(&router, request(Method::POST, "/form", Some(&star))).await;
+        assert_eq!(posted.status, StatusCode::OK);
+        assert!(!posted.headers.contains_key(header::ETAG));
+    }
+
+    #[tokio::test]
+    async fn a_big_body_and_a_stream_pass_through_unvalidated() {
+        let router = routes();
+        let huge = testing::get(&router, "/huge").await;
+        assert_eq!((huge.status, huge.body.len()), (StatusCode::OK, 5 * 1024 * 1024));
+        assert!(!huge.headers.contains_key(header::ETAG));
+        let stream = testing::get(&router, "/stream").await;
+        assert_eq!((stream.status, stream.body.as_str()), (StatusCode::OK, "ab"));
+        assert!(!stream.headers.contains_key(header::ETAG));
+    }
 }

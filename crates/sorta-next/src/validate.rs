@@ -1,44 +1,102 @@
-//! The validator every rendered page gets: a weak `ETag` of the finished HTML, and a 304
-//! for a request that already has it. Applied once, outside every layout, by the generated
-//! `app::router()` (through `__private::app`).
+//! The validator: a weak `ETag` of a finished 200 response, and a 304 for a request that
+//! already has it. `app::router()` applies it to everything the files under `src/app`
+//! answer (through `__private::app`); [`validators()`] is the same rule as a layer for any
+//! other routes a site adds.
 //!
-//! A page whose own `cache-control` says `no-store` gets neither: nothing may keep it, so
+//! A response whose own `cache-control` says `no-store` gets neither: nothing may keep it, so
 //! there is nothing to revalidate.
 
-use std::hash::Hasher as _;
+use std::{convert::Infallible, hash::Hasher as _};
 
 use axum::{
-    body::{Body, to_bytes},
+    body::{Body, HttpBody as _, to_bytes},
     extract::Request,
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
-    middleware::Next,
+    middleware::{Next, from_fn},
     response::{IntoResponse, Response},
 };
+use tower::{Layer, Service, util::BoxCloneSyncService};
 
 use crate::{__private::InApp, Meta};
 
-/// Marks a page response as having come through the app, and gives a 200 page with no
-/// `ETag` of its own a weak one, answering a matching GET or HEAD with 304. Responses that
-/// are not pages pass through as they are.
-pub(crate) async fn page(request: Request, next: Next) -> Response {
-    let conditional = matches!(*request.method(), Method::GET | Method::HEAD)
-        .then(|| request.headers().get(header::IF_NONE_MATCH).cloned())
-        .flatten();
-    let mut response = next.run(request).await;
-    if response.extensions().get::<Meta>().is_none() {
-        return response;
+/// The largest body that is hashed. A response with a known length above it, and one with no
+/// known length (a stream), is passed through untouched: validating means holding the whole
+/// body in memory once.
+const MAX_BODY: usize = 4 * 1024 * 1024;
+
+/// A layer that gives a response a weak `ETag` and answers a matching `If-None-Match` with
+/// `304 Not Modified`. `app::router()` already does this for every route under `src/app`;
+/// this is for the routes a site adds itself (a `robots.txt`, a sitemap, a `security.txt`,
+/// a text route), which are plain axum routes:
+///
+/// ```ignore
+/// let router = app::router()
+///     .route("/robots.txt", get(robots))
+///     .route("/sitemap.xml", get(sitemap))
+///     .with_state(state)
+///     .layer(sorta_next::validators());
+/// ```
+///
+/// The rules are the pages' own:
+///
+/// - Only a `200` answer to a GET or HEAD. Redirects, errors and other methods pass through.
+/// - Only a body of known length, up to 4 MiB. A stream is left alone.
+/// - A response that already has an `ETag` (a file server's, a page's own) keeps it.
+/// - A response whose `cache-control` has `no-store` gets none, and is never answered 304.
+///
+/// The tag is weak (`W/"..."`) and is of the finished bytes, so put this layer inside
+/// [`compression()`](crate::compression), which changes them. It does not make
+/// [`Page`](crate::Page)s of a route outside `src/app` find their layouts.
+pub fn validators() -> Validators {
+    Validators
+}
+
+/// The layer [`validators()`] returns.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct Validators;
+
+impl<S> Layer<S> for Validators
+where
+    S: Service<Request, Error = Infallible> + Clone + Send + Sync + 'static,
+    S::Response: IntoResponse + 'static,
+    S::Future: Send + 'static,
+{
+    type Service = BoxCloneSyncService<Request, Response, Infallible>;
+
+    fn layer(&self, inner: S) -> Self::Service {
+        BoxCloneSyncService::new(from_fn(|request: Request, next: Next| validate(false, request, next)).layer(inner))
     }
-    response.extensions_mut().insert(InApp);
-    if response.status() != StatusCode::OK
+}
+
+/// What `app::router()` puts outside every layout: [`validate`], and the mark that a page
+/// went through the generated router.
+pub(crate) async fn app(request: Request, next: Next) -> Response {
+    validate(true, request, next).await
+}
+
+/// Gives a 200 GET or HEAD response with no `ETag` of its own a weak one, answering a
+/// matching `If-None-Match` with 304. `mark` also marks a [`Meta`] response as having come
+/// through the app.
+async fn validate(mark: bool, request: Request, next: Next) -> Response {
+    let reading = matches!(*request.method(), Method::GET | Method::HEAD);
+    let conditional = reading.then(|| request.headers().get(header::IF_NONE_MATCH).cloned()).flatten();
+    let mut response = next.run(request).await;
+    if mark && response.extensions().get::<Meta>().is_some() {
+        response.extensions_mut().insert(InApp);
+    }
+    if !reading
+        || response.status() != StatusCode::OK
         || response.headers().contains_key(header::ETAG)
         || no_store(response.headers())
+        || !response.body().size_hint().exact().is_some_and(|length| length <= MAX_BODY as u64)
     {
         return response;
     }
-    // The one place the finished page is buffered: each layout has already replaced the body
-    // with a single buffer of HTML, so this takes that buffer without copying it.
+    // The one place the finished response is buffered. A page's body is already one buffer
+    // (each layout replaced it), so this takes it without copying it.
     let (mut parts, body) = response.into_parts();
-    let Ok(bytes) = to_bytes(body, usize::MAX).await else {
+    let Ok(bytes) = to_bytes(body, MAX_BODY).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let tag = tag_of(&bytes);

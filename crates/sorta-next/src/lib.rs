@@ -62,6 +62,7 @@ mod validate;
 #[cfg(feature = "compression")]
 pub use compression::compression;
 pub use fetch::{Fetched, fetch};
+pub use validate::{Validators, validators};
 
 /// Everything a page or component file needs: `use sorta_next::prelude::*;`
 pub mod prelude {
@@ -141,7 +142,7 @@ pub mod __private {
     /// [`InApp`] and gives a 200 page its validator (`crate::validate`). Routes added to the
     /// result afterwards are outside it, and their pages are neither marked nor validated.
     pub fn app<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Router<S> {
-        router.layer(axum::middleware::from_fn(crate::validate::page))
+        router.layer(axum::middleware::from_fn(crate::validate::app))
     }
 
     /// Type states of a component builder: whether a required prop has been given.
