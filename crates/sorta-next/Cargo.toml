@@ -1,6 +1,6 @@
 [package]
 name = "sorta-next"
-version = "0.0.2"
+version = "0.0.3"
 edition.workspace = true
 rust-version.workspace = true
 license = "MIT"
@@ -20,8 +20,8 @@ axum = "0.8"
 # not under semver for other macro crates. Raise this only together with a re-fork of the
 # macros (`just rsx-refork`).
 hypertext = "=0.12.1"
-sorta-next-macros = { version = "=0.0.2", path = "../sorta-next-macros" }
-sorta-next-rsx = { version = "=0.0.2", path = "../sorta-next-rsx" }
+sorta-next-macros = { version = "=0.0.3", path = "../sorta-next-macros" }
+sorta-next-rsx = { version = "=0.0.3", path = "../sorta-next-rsx" }
 # `sorta_next::exported`: reading exported files and dating them.
 tokio = { version = "1", features = ["fs"] }
 httpdate = "1"

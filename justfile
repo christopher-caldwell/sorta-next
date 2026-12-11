@@ -80,7 +80,7 @@ docs:
 # tarball (cargo resolves the not-yet-published sibling crates from the packages it made).
 package:
     cargo package --quiet --allow-dirty {{packages}}
-    @for c in {{crates}}; do printf '%-18s %s\n' "$c" "$(cargo package --allow-dirty --list -p $c | wc -l | tr -d ' ') files, $(du -h target/package/$c-0.0.2.crate | cut -f1)"; done
+    @for c in {{crates}}; do printf '%-18s %s\n' "$c" "$(cargo package --allow-dirty --list -p $c | wc -l | tr -d ' ') files, $(du -h target/package/$c-0.0.3.crate | cut -f1)"; done
 
 # The crates build and their tests pass on the minimum supported Rust (the compile-fail
 # tests skip themselves: their messages are recorded for the pinned compiler).

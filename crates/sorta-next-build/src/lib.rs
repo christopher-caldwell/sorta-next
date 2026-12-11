@@ -462,7 +462,7 @@ mod tests {
                 .unwrap()
                 .contains("Add `sorta-next`")
         );
-        assert!(dependency_message("[dependencies]\nsorta-next = \"0.0.2\"\n").is_none());
+        assert!(dependency_message("[dependencies]\nsorta-next = \"0.0.3\"\n").is_none());
     }
 
     #[test]
