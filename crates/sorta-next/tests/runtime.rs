@@ -1,6 +1,8 @@
 //! The runtime against small hand-built routers: how `with_layout` wraps a `Page`, and what
 //! it leaves alone.
 
+mod support;
+
 use axum::{
     Router,
     body::{Body, HttpBody as _},
@@ -8,24 +10,25 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::get,
 };
-use sorta_next::{Layout, Meta, Page, testing};
+use sorta_next::{Layout, Markup, Meta, Page, testing};
+use support::{doc, html, raw};
 use tower::ServiceExt as _;
 
-fn outer(meta: &Meta, children: &str) -> String {
-    format!("<outer title={:?} path={:?}>{children}</outer>", meta.title, meta.path)
+fn outer(meta: &Meta, children: &Markup) -> Layout {
+    doc(format!("<outer title={:?} path={:?}>{}</outer>", meta.title, meta.path, html(children)))
 }
 
-fn inner(meta: &Meta, children: &str) -> String {
-    format!("<inner head={:?}>{children}</inner>", meta.head)
+fn inner(meta: &Meta, children: &Markup) -> Layout {
+    doc(format!("<inner head={:?}>{}</inner>", html(&meta.head), html(children)))
 }
 
 async fn hello() -> Page {
-    Page::new("Hello", "<p>hi</p>")
+    Page::new("Hello", raw("<p>hi</p>"))
 }
 
 #[tokio::test]
 async fn page_is_wrapped_by_one_layout() {
-    let router = sorta_next::with_layout(Router::new().route("/", get(hello)), outer);
+    let router = sorta_next::__private::with_layout(Router::new().route("/", get(hello)), outer);
     let page = testing::get(&router, "/").await;
     assert_eq!(page.status, StatusCode::OK);
     assert_eq!(page.body, r#"<outer title="Hello" path="/"><p>hi</p></outer>"#);
@@ -34,8 +37,8 @@ async fn page_is_wrapped_by_one_layout() {
 #[tokio::test]
 async fn nested_layouts_wrap_innermost_first() {
     let router = Router::new().route("/", get(hello));
-    let router = sorta_next::with_layout(router, inner);
-    let router = sorta_next::with_layout(router, outer);
+    let router = sorta_next::__private::with_layout(router, inner);
+    let router = sorta_next::__private::with_layout(router, outer);
     let page = testing::get(&router, "/").await;
     assert_eq!(page.body, r#"<outer title="Hello" path="/"><inner head=""><p>hi</p></inner></outer>"#);
 }
@@ -43,7 +46,7 @@ async fn nested_layouts_wrap_innermost_first() {
 #[tokio::test]
 async fn meta_path_is_the_request_path() {
     let router = Router::new().route("/blog/{slug}", get(hello));
-    let router = sorta_next::with_layout(router, |meta: &Meta, _: &str| meta.path.clone());
+    let router = sorta_next::__private::with_layout(router, |meta: &Meta, _: &Markup| doc(meta.path.clone()));
     assert_eq!(testing::get(&router, "/blog/first-post").await.body, "/blog/first-post");
     // The query string is not part of the path.
     assert_eq!(testing::get(&router, "/blog/x?y=1").await.body, "/blog/x");
@@ -52,9 +55,9 @@ async fn meta_path_is_the_request_path() {
 #[tokio::test]
 async fn head_reaches_the_layout_and_calls_append() {
     async fn with_head() -> Page {
-        Page::new("Head", "body").head(r#"<script src="/a.js"></script>"#).head("<link rel=\"x\">")
+        Page::new("Head", raw("body")).head(raw(r#"<script src="/a.js"></script>"#)).head(raw("<link rel=\"x\">"))
     }
-    let router = sorta_next::with_layout(Router::new().route("/", get(with_head)), inner);
+    let router = sorta_next::__private::with_layout(Router::new().route("/", get(with_head)), inner);
     assert_eq!(
         testing::get(&router, "/").await.body,
         r#"<inner head="<script src=\"/a.js\"></script><link rel=\"x\">">body</inner>"#
@@ -64,9 +67,12 @@ async fn head_reaches_the_layout_and_calls_append() {
 #[tokio::test]
 async fn status_survives_the_layout() {
     async fn gone() -> Page {
-        Page::new("Gone", "gone").status(StatusCode::GONE)
+        Page::new("Gone", raw("gone")).status(StatusCode::GONE)
     }
-    let router = sorta_next::with_layout(sorta_next::with_layout(Router::new().route("/", get(gone)), inner), outer);
+    let router = sorta_next::__private::with_layout(
+        sorta_next::__private::with_layout(Router::new().route("/", get(gone)), inner),
+        outer,
+    );
     let page = testing::get(&router, "/").await;
     assert_eq!(page.status, StatusCode::GONE);
     assert!(page.text().starts_with("<outer"));
@@ -80,7 +86,7 @@ async fn other_responses_pass_through_untouched() {
         response
     }
     let bare = Router::new().route("/to", get(|| async { Redirect::to("/elsewhere") })).route("/text", get(text));
-    let wrapped = sorta_next::with_layout(sorta_next::with_layout(bare.clone(), inner), outer);
+    let wrapped = sorta_next::__private::with_layout(sorta_next::__private::with_layout(bare.clone(), inner), outer);
 
     for path in ["/to", "/text"] {
         let expected = testing::get(&bare, path).await;
@@ -100,9 +106,9 @@ async fn other_responses_pass_through_untouched() {
 #[tokio::test]
 async fn fallback_page_is_wrapped() {
     async fn missing() -> Page {
-        Page::new("Not found", "<p>missing</p>").status(StatusCode::NOT_FOUND)
+        Page::new("Not found", raw("<p>missing</p>")).status(StatusCode::NOT_FOUND)
     }
-    let router = sorta_next::with_layout(Router::new().route("/", get(hello)).fallback(missing), outer);
+    let router = sorta_next::__private::with_layout(Router::new().route("/", get(hello)).fallback(missing), outer);
     let page = testing::get(&router, "/nowhere").await;
     assert_eq!(page.status, StatusCode::NOT_FOUND);
     assert_eq!(page.body, r#"<outer title="Not found" path="/nowhere"><p>missing</p></outer>"#);
@@ -112,11 +118,12 @@ async fn fallback_page_is_wrapped() {
 async fn content_length_matches_the_wrapped_body() {
     // A page response that already carries the length of the unwrapped body.
     async fn sized() -> Response {
-        let mut response = Page::new("Sized", "<p>short</p>").into_response();
+        let mut response = Page::new("Sized", raw("<p>short</p>")).into_response();
         response.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(12));
         response
     }
-    let router = sorta_next::with_layout(Router::new().route("/", get(sized)).route("/page", get(hello)), outer);
+    let router =
+        sorta_next::__private::with_layout(Router::new().route("/", get(sized)).route("/page", get(hello)), outer);
 
     for path in ["/", "/page"] {
         let request = Request::get(path).body(Body::empty()).unwrap();
@@ -133,23 +140,23 @@ async fn content_length_matches_the_wrapped_body() {
     }
 }
 
-fn inner_with_head(_meta: &Meta, children: &str) -> Layout {
-    Layout::new(format!("<inner>{children}</inner>")).head("<link rel=x>")
+fn inner_with_head(_meta: &Meta, children: &Markup) -> Layout {
+    doc(format!("<inner>{}</inner>", html(children))).head(raw("<link rel=x>"))
 }
 
-fn outer_with_head(meta: &Meta, children: &str) -> String {
-    format!("<head>{}</head>{children}", meta.head)
+fn outer_with_head(meta: &Meta, children: &Markup) -> Layout {
+    doc(format!("<head>{}</head>{}", html(&meta.head), html(children)))
 }
 
 async fn hello_with_head() -> Page {
-    Page::new("Hello", "<p>hi</p>").head("<script></script>")
+    Page::new("Hello", raw("<p>hi</p>")).head(raw("<script></script>"))
 }
 
 #[tokio::test]
 async fn nested_layout_adds_to_head_after_the_page() {
     let router = Router::new().route("/", get(hello_with_head));
-    let router = sorta_next::with_layout(router, inner_with_head);
-    let router = sorta_next::with_layout(router, outer_with_head);
+    let router = sorta_next::__private::with_layout(router, inner_with_head);
+    let router = sorta_next::__private::with_layout(router, outer_with_head);
     let page = testing::get(&router, "/").await;
     assert_eq!(page.body, "<head><script></script><link rel=x></head><inner><p>hi</p></inner>");
 }
@@ -168,25 +175,25 @@ struct OgImage(&'static str);
 #[derive(Clone)]
 struct Section(&'static str);
 
-fn og_layout(meta: &Meta, children: &str) -> String {
+fn og_layout(meta: &Meta, children: &Markup) -> Layout {
     let image = meta.get::<OgImage>().map_or("/og/default.png", |image| image.0);
     let section = meta.get::<Section>().map_or("-", |section| section.0);
-    format!("<og {image} {section} {}>{children}</og>", meta.status.as_u16())
+    doc(format!("<og {image} {section} {}>{}</og>", meta.status.as_u16(), html(children)))
 }
 
 #[tokio::test]
 async fn layouts_read_typed_values_from_the_page_and_its_status() {
     async fn with_image() -> Page {
-        Page::new("A", "a").with(OgImage("/og/first.png")).with(Section("docs")).with(OgImage("/og/a.png"))
+        Page::new("A", raw("a")).with(OgImage("/og/first.png")).with(Section("docs")).with(OgImage("/og/a.png"))
     }
     async fn plain() -> Page {
-        Page::new("B", "b")
+        Page::new("B", raw("b"))
     }
     async fn missing() -> Page {
-        Page::new("Not found", "gone").status(StatusCode::NOT_FOUND)
+        Page::new("Not found", raw("gone")).status(StatusCode::NOT_FOUND)
     }
     let router = Router::new().route("/a", get(with_image)).route("/b", get(plain)).route("/missing", get(missing));
-    let router = sorta_next::with_layout(router, og_layout);
+    let router = sorta_next::__private::with_layout(router, og_layout);
     assert_eq!(testing::get(&router, "/a").await.body, "<og /og/a.png docs 200>a</og>", "the later value wins");
     assert_eq!(testing::get(&router, "/b").await.body, "<og /og/default.png - 200>b</og>");
     assert_eq!(testing::get(&router, "/missing").await.body, "<og /og/default.png - 404>gone</og>");
@@ -194,11 +201,11 @@ async fn layouts_read_typed_values_from_the_page_and_its_status() {
 
 #[tokio::test]
 async fn typed_values_reach_every_layout() {
-    let router = Router::new().route("/", get(|| async { Page::new("A", "a").with(OgImage("/og/a.png")) }));
-    let router = sorta_next::with_layout(router, |meta: &Meta, children: &str| {
-        Layout::new(format!("[{}]{children}", meta.get::<OgImage>().unwrap().0)).head("<x>")
+    let router = Router::new().route("/", get(|| async { Page::new("A", raw("a")).with(OgImage("/og/a.png")) }));
+    let router = sorta_next::__private::with_layout(router, |meta: &Meta, children: &Markup| {
+        doc(format!("[{}]{}", meta.get::<OgImage>().unwrap().0, html(children))).head(raw("<x>"))
     });
-    let router = sorta_next::with_layout(router, og_layout);
+    let router = sorta_next::__private::with_layout(router, og_layout);
     assert_eq!(testing::get(&router, "/").await.body, "<og /og/a.png - 200>[/og/a.png]a</og>");
 }
 
@@ -208,14 +215,16 @@ async fn typed_values_reach_every_layout() {
 #[should_panic(expected = "GET /file answered with a `Page` that no layout wrapped")]
 async fn page_from_a_route_outside_the_app_panics_in_tests() {
     // What a generated `app::router()` is, plus a route added after it in main.rs.
-    let app = sorta_next::__private::app(sorta_next::with_layout(Router::new().route("/", get(hello)), outer));
+    let app =
+        sorta_next::__private::app(sorta_next::__private::with_layout(Router::new().route("/", get(hello)), outer));
     let router = app.route("/file", get(hello));
     testing::get(&router, "/file").await;
 }
 
 #[tokio::test]
 async fn pages_inside_the_app_and_non_pages_outside_it_are_fine() {
-    let app = sorta_next::__private::app(sorta_next::with_layout(Router::new().route("/", get(hello)), outer));
+    let app =
+        sorta_next::__private::app(sorta_next::__private::with_layout(Router::new().route("/", get(hello)), outer));
     let router = app.route("/robots.txt", get(|| async { "User-agent: *" }));
     assert!(testing::get(&router, "/").await.text().starts_with("<outer"));
     assert_eq!(testing::get(&router, "/robots.txt").await.body, "User-agent: *");
@@ -235,14 +244,15 @@ struct Shell {
     stylesheet: &'static str,
 }
 
-fn shell_layout(meta: &Meta, children: &str) -> String {
-    format!("<link href={:?}>{children}", meta.require::<Shell>().stylesheet)
+fn shell_layout(meta: &Meta, children: &Markup) -> Layout {
+    doc(format!("<link href={:?}>{}", meta.require::<Shell>().stylesheet, html(children)))
 }
 
 #[tokio::test]
 async fn require_returns_the_value_the_page_gave() {
-    let router = sorta_next::with_layout(
-        Router::new().route("/", get(|| async { Page::new("x", "<p>x</p>").with(Shell { stylesheet: "/a.css" }) })),
+    let router = sorta_next::__private::with_layout(
+        Router::new()
+            .route("/", get(|| async { Page::new("x", raw("<p>x</p>")).with(Shell { stylesheet: "/a.css" }) })),
         shell_layout,
     );
     assert_eq!(testing::get(&router, "/").await.body, r#"<link href="/a.css"><p>x</p>"#);
@@ -250,8 +260,8 @@ async fn require_returns_the_value_the_page_gave() {
 
 #[tokio::test]
 async fn require_panics_naming_the_type_the_path_and_the_fix() {
-    let router = sorta_next::with_layout(
-        Router::new().route("/listings/{id}", get(|| async { Page::new("x", "x") })),
+    let router = sorta_next::__private::with_layout(
+        Router::new().route("/listings/{id}", get(|| async { Page::new("x", raw("x")) })),
         shell_layout,
     );
     let fetch = tokio::spawn(async move { testing::get(&router, "/listings/7").await });
@@ -268,12 +278,12 @@ async fn a_page_from_folder_middleware_is_wrapped_in_the_folder_layout() {
     use axum::{extract::Request, middleware::Next};
     async fn limit(request: Request, next: Next) -> Response {
         if request.headers().contains_key("x-over-limit") {
-            return Page::new("Slow down", "<p>wait</p>").status(StatusCode::TOO_MANY_REQUESTS).into_response();
+            return Page::new("Slow down", raw("<p>wait</p>")).status(StatusCode::TOO_MANY_REQUESTS).into_response();
         }
         next.run(request).await
     }
     let folder = Router::new().route("/", get(hello)).route_layer(axum::middleware::from_fn(limit));
-    let router = sorta_next::__private::app(sorta_next::with_layout(folder, outer));
+    let router = sorta_next::__private::app(sorta_next::__private::with_layout(folder, outer));
 
     let request = Request::get("/").header("x-over-limit", "1").body(Body::empty()).unwrap();
     let limited = testing::send(&router, request).await;

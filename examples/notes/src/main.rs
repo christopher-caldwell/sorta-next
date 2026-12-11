@@ -2,10 +2,7 @@
 //! route that can answer 404, a form that re-shows itself with errors, a guarded page, a
 //! JSON endpoint, and tests for each. `examples/calendar` is the example for a static site.
 
-use std::sync::{
-    Arc, Mutex,
-    atomic::AtomicUsize,
-};
+use std::sync::{Arc, Mutex, atomic::AtomicUsize};
 
 use axum::{Json, extract::State, routing::get};
 use serde::Serialize;

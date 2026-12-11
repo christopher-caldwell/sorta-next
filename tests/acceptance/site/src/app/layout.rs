@@ -1,6 +1,6 @@
 use sorta_next::prelude::*;
 
-pub fn layout(meta: &Meta, children: &str) -> String {
+pub fn layout(meta: &Meta, children: &Markup) -> impl Renderable {
     rsx! {
         <!DOCTYPE html>
         <html lang="en">
@@ -8,11 +8,9 @@ pub fn layout(meta: &Meta, children: &str) -> String {
                 <meta charset="utf-8">
                 <title>(meta.title)</title>
                 <link rel="stylesheet" href=(crate::styles::HREF)>
-                (Raw::dangerously_create(&meta.head))
+                (&meta.head)
             </head>
-            <body>(Raw::dangerously_create(children))</body>
+            <body>(children)</body>
         </html>
     }
-    .render()
-    .into_inner()
 }

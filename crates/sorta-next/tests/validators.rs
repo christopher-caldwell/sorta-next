@@ -2,6 +2,8 @@
 //! for routes outside `src/app`, `Page::header`, and `sorta_next::fetch`, against small
 //! routers built the way `app::router()` is.
 
+mod support;
+
 use axum::{
     Router,
     body::Body,
@@ -9,34 +11,39 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
-use sorta_next::{Meta, Page, testing};
+use sorta_next::{Layout, Markup, Meta, Page, testing};
+use support::{doc, html, raw};
 
-fn layout(meta: &Meta, children: &str) -> String {
-    format!("<html><title>{}</title><main>{children}</main></html>", meta.title)
+fn layout(meta: &Meta, children: &Markup) -> Layout {
+    doc(format!("<html><title>{}</title><main>{}</main></html>", meta.title, html(children)))
 }
 
 /// What the generated `app::router()` is: the routes, their layouts, then the app layer.
 fn app(router: Router) -> Router {
-    sorta_next::__private::app(sorta_next::with_layout(router, layout))
+    sorta_next::__private::app(sorta_next::__private::with_layout(router, layout))
 }
 
 fn site() -> Router {
     app(Router::new()
-        .route("/", get(|| async { Page::new("Home", "<p>hi</p>") }))
+        .route("/", get(|| async { Page::new("Home", raw("<p>hi</p>")) }))
         .route(
             "/private",
-            get(|| async { Page::new("Saved", "<p>yours</p>").header(header::CACHE_CONTROL, "private, no-cache") }),
+            get(|| async {
+                Page::new("Saved", raw("<p>yours</p>")).header(header::CACHE_CONTROL, "private, no-cache")
+            }),
         )
         .route(
             "/unkept",
-            get(|| async { Page::new("Account", "<p>now</p>").header(header::CACHE_CONTROL, "private, no-store") }),
+            get(|| async {
+                Page::new("Account", raw("<p>now</p>")).header(header::CACHE_CONTROL, "private, no-store")
+            }),
         )
-        .route("/missing", get(|| async { Page::new("Missing", "<p>no</p>").status(StatusCode::NOT_FOUND) }))
-        .route("/tagged", get(|| async { Page::new("Tagged", "<p>t</p>").header(header::ETAG, "\"mine\"") }))
+        .route("/missing", get(|| async { Page::new("Missing", raw("<p>no</p>")).status(StatusCode::NOT_FOUND) }))
+        .route("/tagged", get(|| async { Page::new("Tagged", raw("<p>t</p>")).header(header::ETAG, "\"mine\"") }))
         .route("/text", get(|| async { "not a page" }))
         .route(
             "/form",
-            get(|| async { Page::new("Form", "<p>f</p>") }).post(|| async { Page::new("Form", "<p>f</p>") }),
+            get(|| async { Page::new("Form", raw("<p>f</p>")) }).post(|| async { Page::new("Form", raw("<p>f</p>")) }),
         ))
 }
 
@@ -57,9 +64,9 @@ async fn a_page_gets_a_weak_etag_of_the_finished_html() {
     assert!(tag.starts_with("W/\"") && tag.len() == 20, "{tag}");
     assert_eq!(page.headers[header::CONTENT_LENGTH], page.body.len().to_string());
     // The tag is of the whole document: change the layout, not the page, and it changes.
-    let other = sorta_next::__private::app(sorta_next::with_layout(
-        Router::new().route("/", get(|| async { Page::new("Home", "<p>hi</p>") })),
-        |_: &Meta, children: &str| format!("<body>{children}</body>"),
+    let other = sorta_next::__private::app(sorta_next::__private::with_layout(
+        Router::new().route("/", get(|| async { Page::new("Home", raw("<p>hi</p>")) })),
+        |_: &Meta, children: &Markup| doc(format!("<body>{}</body>", html(children))),
     ));
     assert_ne!(testing::get(&other, "/").await.headers[header::ETAG], page.headers[header::ETAG]);
 }
@@ -131,7 +138,7 @@ async fn page_headers_repeat_override_defaults_and_survive_layouts() {
     let router = app(Router::new().route(
         "/",
         get(|| async {
-            Page::new("Feed", "<p>x</p>")
+            Page::new("Feed", raw("<p>x</p>"))
                 .header("x-robots-tag", "noindex")
                 .header("x-robots-tag", "nofollow")
                 .header(header::CONTENT_TYPE, "application/xhtml+xml")
@@ -147,7 +154,7 @@ async fn page_headers_repeat_override_defaults_and_survive_layouts() {
 #[test]
 #[should_panic(expected = "Page::header: not a valid value for `x-note`")]
 fn an_invalid_header_value_panics_naming_the_header() {
-    let _ = Page::new("x", "").header("x-note", "line\nbreak");
+    let _ = Page::new("x", raw("")).header("x-note", "line\nbreak");
 }
 
 #[tokio::test]
@@ -158,7 +165,7 @@ async fn fetch_returns_the_whole_document_as_bytes() {
     assert_eq!(fetched.extensions.get::<Meta>().unwrap().title, "Home");
     assert!(fetched.headers.contains_key(header::ETAG));
     // A page that escaped the layouts is returned as it is: the panic is the tests' alone.
-    let outside = Router::new().route("/", get(|| async { Page::new("Bare", "<p>bare</p>").into_response() }));
+    let outside = Router::new().route("/", get(|| async { Page::new("Bare", raw("<p>bare</p>")).into_response() }));
     assert_eq!(&sorta_next::fetch(&outside, "/").await.body[..], b"<p>bare</p>");
 }
 

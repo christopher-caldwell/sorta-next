@@ -1,6 +1,6 @@
 //! Embedded, hashed, precompressed assets: the stylesheet and the client scripts.
 //!
-//! Each file becomes a `::sorta_next::assets::Asset` in the generated code: its URL, content
+//! Each file becomes an `::sorta_next::assets::Asset` in the generated code: its URL, content
 //! type, its bytes, and brotli (quality 11) and gzip (level 9) copies written to OUT_DIR at
 //! build time and included with `include_bytes!`. `sorta_next::assets::routes` serves them.
 
@@ -26,7 +26,7 @@ fn asset(out_dir: &Path, name: &str, path_expr: &str, content_type: &str, identi
     fs::write(&gz, gzip(bytes)).unwrap();
     let etag = &hex(bytes)[..16];
     format!(
-        "::sorta_next::assets::Asset {{\n        path: {path_expr},\n        content_type: {content_type:?},\n        identity: {identity_expr},\n        br: include_bytes!({:?}),\n        gzip: include_bytes!({:?}),\n        etag: {etag:?},\n    }}",
+        "::sorta_next::__private::asset(\n        {path_expr},\n        {content_type:?},\n        {identity_expr},\n        include_bytes!({:?}),\n        include_bytes!({:?}),\n        {etag:?},\n    )",
         br.display().to_string(),
         gz.display().to_string(),
     )
@@ -201,7 +201,7 @@ mod tests {
         assert!(code.contains(&format!("pub const MAIN: &str = \"{prefix}/main.js\";")), "{code}");
         assert!(code.contains(&format!("pub const LIB_UTIL: &str = \"{prefix}/lib/util.js\";")), "{code}");
         assert!(!code.contains("UTIL_TEST"), "test files are left out");
-        assert!(code.contains("content_type: \"text/javascript; charset=utf-8\""));
+        assert!(code.contains("\"text/javascript; charset=utf-8\""));
 
         let mut text = String::new();
         let br = fs::read(out.path().join("script.lib.util.js.br")).unwrap();
@@ -238,7 +238,7 @@ mod tests {
         assert!(code.contains("pub const CSS: &str = \"body { color: red }\";"));
         let hash = &hex(b"body { color: red }")[..10];
         assert!(code.contains(&format!("pub const HREF: &str = \"/styles.{hash}.css\";")));
-        assert!(code.contains("path: HREF,") && code.contains("identity: CSS.as_bytes(),"), "{code}");
+        assert!(code.contains("__private::asset(\n        HREF,") && code.contains("CSS.as_bytes(),"), "{code}");
         assert!(out.path().join("styles.css.br").is_file() && out.path().join("styles.css.gz").is_file());
     }
 }

@@ -2,7 +2,10 @@
 //! are rendered once after `with_state`, and the bytes go to the layer that sends them as
 //! that layer's own state. Nothing is filled in later (no `OnceLock`, no second phase).
 
+mod support;
+
 use std::sync::Arc;
+use support::{doc, html, raw};
 
 use axum::{
     Router,
@@ -13,7 +16,11 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use sorta_next::{Meta, Page, testing};
+use sorta_next::{
+    Layout, Markup, Meta, Page,
+    prelude::{hypertext_elements, rsx_borrow},
+    testing,
+};
 
 /// What the pages read. It holds no rendered page.
 struct Site {
@@ -22,20 +29,20 @@ struct Site {
 
 type AppState = Arc<Site>;
 
-fn layout(meta: &Meta, children: &str) -> String {
-    format!("<html><title>{}</title><main>{children}</main></html>", meta.title)
+fn layout(meta: &Meta, children: &Markup) -> Layout {
+    doc(format!("<html><title>{}</title><main>{}</main></html>", meta.title, html(children)))
 }
 
 /// Stands in for `app::router()`: a page at `/too-many-requests` that reads the state.
 fn app_router() -> Router<AppState> {
     let too_many = |State(site): State<AppState>| async move {
-        Page::new("Slow down", format!("<p>{} needs a minute.</p>", site.name))
+        Page::new("Slow down", rsx_borrow! { <p>(site.name) " needs a minute."</p> })
             .status(StatusCode::TOO_MANY_REQUESTS)
             .header(header::CACHE_CONTROL, "no-store")
     };
-    sorta_next::__private::app(sorta_next::with_layout(
+    sorta_next::__private::app(sorta_next::__private::with_layout(
         Router::new()
-            .route("/", get(|| async { Page::new("Home", "<p>hi</p>") }))
+            .route("/", get(|| async { Page::new("Home", raw("<p>hi</p>")) }))
             .route("/too-many-requests", get(too_many)),
         layout,
     ))

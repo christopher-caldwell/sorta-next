@@ -35,13 +35,12 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 
-/// The `hypertext` runtime `rsx!` renders with, at the exact version the macros target. For
-/// the rare item the prelude leaves out, such as `hypertext::validation::Attribute` when
-/// declaring a library's attributes (CONVENTIONS, "When the compiler says"); a site
-/// never depends on `hypertext` itself.
-pub use hypertext;
+/// The type of an attribute declared by a site, such as a library's `hx-get`
+/// (CONVENTIONS, "When the compiler says"). It is hypertext's, which `rsx!` checks attributes
+/// with; a site never depends on `hypertext` itself.
+pub use hypertext::validation::Attribute;
 pub use sorta_next_macros::component;
-pub use sorta_next_rsx::{maud, maud_borrow, rsx, rsx_borrow};
+pub use sorta_next_rsx::{rsx, rsx_borrow};
 
 // So the paths `rsx!` and `#[component]` generate (`::sorta_next::...`) resolve in this
 // crate's own code and tests too.
@@ -66,15 +65,23 @@ pub use validate::{Validators, validators};
 
 /// Everything a page or component file needs: `use sorta_next::prelude::*;`
 pub mod prelude {
-    pub use hypertext::{Raw, prelude::*};
-    // Named, so they win over the glob (per namespace: the `Renderable` trait still comes from
-    // hypertext, its derive from sorta-next-rsx): the forked macros, our `#[component]`, and
-    // our element list (hypertext's plus SVG), which `rsx!` finds by the name
-    // `hypertext_elements`.
+    // What of hypertext a site meets: `Renderable` (a component returns `impl Renderable`),
+    // `.render()` on it, `Raw` (trusted HTML, written out loud), and the attribute traits
+    // `rsx!` checks attributes against. Named one by one, so hypertext's own `rsx!` and
+    // `component` do not come in beside ours.
+    pub use self::from_hypertext::*;
     pub use sorta_next_macros::component;
-    pub use sorta_next_rsx::{Renderable, attribute, attribute_borrow, maud, maud_borrow, rsx, rsx_borrow};
+    // The `Renderable` derive shares its name with the trait: they live in different namespaces.
+    // `rsx!` finds our element list (hypertext's plus SVG) by the name `hypertext_elements`.
+    pub use sorta_next_rsx::{Renderable, rsx, rsx_borrow};
 
-    pub use crate::{Layout, Meta, MetaProperty, Page, SvgAttributes, elements as hypertext_elements};
+    pub use crate::{Layout, Markup, Meta, MetaProperty, Page, SvgAttributes, elements as hypertext_elements};
+
+    /// A glob, so that the named `Renderable` derive above wins over hypertext's own derive of
+    /// that name, which would write `::hypertext` paths into a site.
+    mod from_hypertext {
+        pub use hypertext::{Raw, Renderable, RenderableExt as _, Rendered, validation::attributes::*};
+    }
 }
 
 /// Every element `rsx!` accepts: hypertext's HTML elements, plus the common SVG ones.
@@ -145,42 +152,79 @@ pub mod __private {
         router.layer(axum::middleware::from_fn(crate::validate::app))
     }
 
+    /// Wraps every [`Page`](crate::Page) the router returns in `layout`: what the generated router
+    /// calls once per `layout.rs`, innermost first. `layout` is the file's `layout` function,
+    /// behind a function the generated code writes so that it may return `impl Renderable`.
+    pub fn with_layout<S>(router: Router<S>, layout: fn(&crate::Meta, &crate::Markup) -> crate::Layout) -> Router<S>
+    where
+        S: Clone + Send + Sync + 'static,
+    {
+        crate::with_layout(router, layout)
+    }
+
+    /// Makes what a `layout` function returned (anything renderable, or a [`Layout`](crate::Layout))
+    /// the [`Layout`](crate::Layout) the router wants.
+    pub fn layout(returned: impl Into<crate::Layout>) -> crate::Layout {
+        returned.into()
+    }
+
+    /// An embedded file, as the generated `ASSETS` build it.
+    pub const fn asset(
+        path: &'static str,
+        content_type: &'static str,
+        identity: &'static [u8],
+        br: &'static [u8],
+        gzip: &'static [u8],
+        etag: &'static str,
+    ) -> crate::assets::Asset {
+        crate::assets::Asset { path, content_type, identity, br, gzip, etag }
+    }
+
     /// Type states of a component builder: whether a required prop has been given.
     pub struct Set;
     pub struct Unset;
 }
 
-/// Finished HTML for a [`Page`] or a layout. Strings are taken as markup, not escaped.
-pub trait IntoHtml {
-    fn into_html(self) -> String;
-}
+/// Markup the framework has already rendered and checked: what a layout is handed as its
+/// `children` (the page, inside the layouts below it) and as `meta.head`. A layout places it
+/// with `(children)`, as it would any other value in `rsx!`; it is written out as it is, not
+/// escaped again.
+///
+/// Only the framework makes one, so nothing a site holds as a `String` (a name from a form, a
+/// header) can become markup by passing through a layout. To write HTML you trust yourself
+/// (a Markdown renderer's output, a stored fragment) use [`Raw::dangerously_create`], where a
+/// reviewer can see it.
+#[derive(Clone, Debug, Default)]
+pub struct Markup(hypertext::Raw<String>);
 
-impl IntoHtml for String {
-    fn into_html(self) -> String {
-        self
+impl Markup {
+    fn append(&mut self, html: &str) {
+        // XSS SAFETY: as in `new`.
+        let mut all = std::mem::take(&mut self.0).into_inner();
+        all.push_str(html);
+        self.0 = hypertext::Raw::dangerously_create(all);
+    }
+
+    fn new(html: String) -> Self {
+        // XSS SAFETY: the framework rendered it, from a `Renderable`, or from a page that did.
+        Self(hypertext::Raw::dangerously_create(html))
+    }
+
+    /// Whether there is nothing in it.
+    pub fn is_empty(&self) -> bool {
+        self.0.as_str().is_empty()
     }
 }
 
-impl IntoHtml for &str {
-    fn into_html(self) -> String {
-        self.to_owned()
-    }
-}
-
-impl<F: Fn(&mut hypertext::Buffer)> IntoHtml for hypertext::Lazy<F> {
-    fn into_html(self) -> String {
-        hypertext::Renderable::render(&self).into_inner()
-    }
-}
-
-impl IntoHtml for hypertext::Rendered<String> {
-    fn into_html(self) -> String {
-        self.into_inner()
+impl hypertext::Renderable for Markup {
+    fn render_to(&self, buffer: &mut hypertext::Buffer) {
+        self.0.render_to(buffer);
     }
 }
 
 /// What a page tells the layouts above it.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Meta {
     pub title: String,
     pub description: Option<String>,
@@ -189,9 +233,9 @@ pub struct Meta {
     pub status: StatusCode,
     /// The request's path, such as `/privacy`. For canonical URLs and marking the current link.
     pub path: String,
-    /// HTML for inside `<head>`, from [`Page::head`] and from any [`Layout::head`] below the
-    /// layout reading it. Empty if none.
-    pub head: String,
+    /// Markup for inside `<head>`, from [`Page::head`] and from any [`Layout::head`] below the
+    /// layout reading it. Empty if none. The root layout places it with `(meta.head)`.
+    pub head: Markup,
     /// Typed values from [`Page::with`], read with [`Meta::get`] and [`Meta::require`].
     data: axum::http::Extensions,
 }
@@ -264,8 +308,10 @@ pub struct Precompressed;
 pub struct Prerender;
 
 impl Page {
-    /// `body` is the page's HTML: an `rsx!` block, or a `String` of markup from anywhere else.
-    pub fn new(title: impl Into<String>, body: impl IntoHtml) -> Self {
+    /// `body` is the page's content: an `rsx!` block, a component's `impl Renderable`, or
+    /// anything else renderable. Text is escaped, as in `rsx!`; HTML you trust is
+    /// `Raw::dangerously_create(html)`.
+    pub fn new(title: impl Into<String>, body: impl hypertext::Renderable) -> Self {
         Self {
             meta: Box::new(Meta {
                 title: title.into(),
@@ -273,12 +319,12 @@ impl Page {
                 noindex: false,
                 status: StatusCode::OK,
                 path: String::new(),
-                head: String::new(),
+                head: Markup::default(),
                 data: axum::http::Extensions::new(),
             }),
             status: StatusCode::OK,
             headers: None,
-            body: body.into_html(),
+            body: body.render().into_inner(),
             prerender: false,
         }
     }
@@ -290,8 +336,8 @@ impl Page {
 
     /// Adds to the document's `<head>`: this page's own scripts, stylesheets or link tags.
     /// The root layout decides where it goes, by emitting `meta.head`.
-    pub fn head(mut self, head: impl IntoHtml) -> Self {
-        self.meta.head.push_str(&head.into_html());
+    pub fn head(mut self, head: impl hypertext::Renderable) -> Self {
+        self.meta.head.append(&head.render().into_inner());
         self
     }
 
@@ -377,12 +423,12 @@ impl IntoResponse for Page {
     }
 }
 
-/// What a `layout.rs` may return instead of a `String`, when it also has something for the
-/// document's `<head>`:
+/// What a `layout.rs` returns when it also has something for the document's `<head>`; a layout
+/// with nothing to add may return its markup as it is (`impl Renderable`):
 ///
 /// ```ignore
-/// pub fn layout(meta: &Meta, children: &str) -> Layout {
-///     Layout::new(rsx! { <article>(Raw::dangerously_create(children))</article> })
+/// pub fn layout(meta: &Meta, children: &Markup) -> Layout {
+///     Layout::new(rsx! { <article>(children)</article> })
 ///         .head(rsx! { <link rel="stylesheet" href="/docs.css"> })
 /// }
 /// ```
@@ -394,32 +440,31 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub fn new(html: impl IntoHtml) -> Self {
-        Self { html: html.into_html(), head: String::new() }
+    /// A layout's markup: an `rsx!` block, or anything else renderable.
+    pub fn new(html: impl hypertext::Renderable) -> Self {
+        Self { html: html.render().into_inner(), head: String::new() }
     }
 
     /// Adds to the document's `<head>`. Has no effect in the root layout, which writes the
     /// `<head>` itself.
-    pub fn head(mut self, head: impl IntoHtml) -> Self {
-        self.head.push_str(&head.into_html());
+    pub fn head(mut self, head: impl hypertext::Renderable) -> Self {
+        self.head.push_str(&head.render().into_inner());
         self
     }
 }
 
-impl From<String> for Layout {
-    fn from(html: String) -> Self {
-        Self { html, head: String::new() }
+impl<R: hypertext::Renderable> From<R> for Layout {
+    fn from(html: R) -> Self {
+        Self::new(html)
     }
 }
 
 /// Wraps every [`Page`] the router returns in `layout`, the `layout` function of a
-/// `layout.rs`: it returns a `String`, or a [`Layout`]. Responses that are not pages
-/// (redirects, JSON, files) pass through untouched. The generated router calls this once per
-/// `layout.rs`, innermost first.
-pub fn with_layout<S, R>(router: Router<S>, layout: fn(&Meta, &str) -> R) -> Router<S>
+/// `layout.rs`. Responses that are not pages (redirects, JSON, files) pass through untouched.
+/// The generated router calls this once per `layout.rs`, innermost first.
+pub(crate) fn with_layout<S>(router: Router<S>, layout: fn(&Meta, &Markup) -> Layout) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
-    R: Into<Layout> + 'static,
 {
     router.layer(axum::middleware::from_fn(move |request: Request, next: Next| async move {
         let path = request.uri().path().to_owned();
@@ -427,7 +472,7 @@ where
     }))
 }
 
-async fn wrap<R: Into<Layout>>(layout: fn(&Meta, &str) -> R, path: String, response: Response) -> Response {
+async fn wrap(layout: fn(&Meta, &Markup) -> Layout, path: String, response: Response) -> Response {
     let Some(mut meta) = response.extensions().get::<Meta>().cloned() else {
         return response;
     };
@@ -437,10 +482,11 @@ async fn wrap<R: Into<Layout>>(layout: fn(&Meta, &str) -> R, path: String, respo
     let Ok(bytes) = to_bytes(body, usize::MAX).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    let Layout { html, head } = layout(&meta, &String::from_utf8_lossy(&bytes)).into();
+    let children = Markup::new(String::from_utf8_lossy(&bytes).into_owned());
+    let Layout { html, head } = layout(&meta, &children);
     if !head.is_empty() {
         // Hand the addition up to the layouts that wrap this one.
-        meta.head.push_str(&head);
+        meta.head.append(&head);
         parts.extensions.insert(meta);
     }
     parts.extensions.insert(__private::InApp);

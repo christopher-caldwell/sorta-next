@@ -47,6 +47,7 @@ pub(crate) const MARKER_FILE: &str = ".sorta-next-export";
 
 /// What the marker file says first. The lines after it, `file<TAB>/path<TAB>content-type`,
 /// are the extra routes the export wrote.
+#[cfg(feature = "export")]
 pub(crate) const MARKER_TEXT: &str =
     "Written by `<site> export`. The next export deletes everything in this directory.";
 

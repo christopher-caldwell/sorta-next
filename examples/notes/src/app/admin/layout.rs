@@ -1,7 +1,7 @@
 use sorta_next::prelude::*;
 
-pub fn layout(_meta: &Meta, children: &str) -> Layout {
-    Layout::new(rsx! { <section class="border-l-4 border-ink pl-4">(Raw::dangerously_create(children))</section> })
+pub fn layout(_meta: &Meta, children: &Markup) -> Layout {
+    Layout::new(rsx! { <section class="border-l-4 border-ink pl-4">(children)</section> })
         .head(rsx! { <meta name="robots" content="noindex"> })
 }
 

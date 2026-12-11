@@ -12,8 +12,10 @@
 //!
 //! Conventions, per directory:
 //! - `page.rs` exports `pub async fn page(...)`, any axum handler. Its URL is its directory.
-//! - `layout.rs` exports `pub fn layout(meta: &sorta_next::Meta, children: &str) -> String` and
-//!   wraps every page in and below its directory.
+//! - `layout.rs` exports
+//!   `pub fn layout(meta: &sorta_next::Meta, children: &sorta_next::Markup) -> impl Renderable`
+//!   (or a `sorta_next::Layout`, to add to `<head>`) and wraps every page in and below its
+//!   directory.
 //!   It may also export `pub async fn post` (or `put`, `patch`, `delete`): the same URL's
 //!   handler for that method, wrapped in the same layouts.
 //! - `middleware.rs` exports
@@ -340,7 +342,14 @@ fn visit(dir: &Path, segments: &[String], out: &mut Output) -> String {
 
     match module(dir, "layout", &ident, out) {
         Some(module) => {
-            writeln!(body, "    ::sorta_next::with_layout(router, {module}::layout)").unwrap();
+            // The layout may return any renderable, so a function of ours turns what it returns
+            // into the `Layout` the router wants, before the borrows of its arguments end.
+            writeln!(
+                out.fns,
+                "\n#[allow(non_snake_case)]\nfn {module}_layout(meta: &::sorta_next::Meta, children: &::sorta_next::Markup) -> ::sorta_next::Layout {{\n    ::sorta_next::__private::layout({module}::layout(meta, children))\n}}"
+            )
+            .unwrap();
+            writeln!(body, "    ::sorta_next::__private::with_layout(router, {module}_layout)").unwrap();
         }
         None => body.push_str("    router\n"),
     }
@@ -491,15 +500,15 @@ mod tests {
         let dir = app(&["layout.rs", "page.rs", "legal/layout.rs", "legal/terms/page.rs"]);
         let code = generate_from(dir.path());
         let lines = lines(&code);
-        assert!(lines.contains(&"::sorta_next::with_layout(router, layout_root::layout)"));
-        assert!(lines.contains(&"::sorta_next::with_layout(router, layout_legal::layout)"));
+        assert!(lines.contains(&"::sorta_next::__private::with_layout(router, layout_root_layout)"));
+        assert!(lines.contains(&"::sorta_next::__private::with_layout(router, layout_legal_layout)"));
         // The legal layout is applied in the legal router, which the root router merges and
         // then wraps in its own layout: innermost first.
         let legal_fn = code.split("fn router_legal(").nth(1).unwrap();
         let legal_body = legal_fn.split("\n}\n").next().unwrap();
         assert!(legal_body.contains("router = router.merge(router_legal__terms(state));"));
-        assert!(legal_body.contains("layout_legal::layout"));
-        assert!(!legal_body.contains("layout_root::layout"));
+        assert!(legal_body.contains("layout_legal_layout"));
+        assert!(!legal_body.contains("layout_root_layout"));
         // A directory without a layout returns its router unwrapped.
         let terms_fn = code.split("fn router_legal__terms(").nth(1).unwrap();
         let terms_body = terms_fn.split("\n}\n").next().unwrap();
@@ -522,7 +531,7 @@ mod tests {
         let admin_body = admin_fn.split("\n}\n").next().unwrap();
         let merged = admin_body.find("router = router.merge(router_admin__users(state));").unwrap();
         let wrapped = admin_body.find("router = middleware_admin::middleware(router, state);").unwrap();
-        let laid_out = admin_body.find("::sorta_next::with_layout(router, layout_admin::layout)").unwrap();
+        let laid_out = admin_body.find("::sorta_next::__private::with_layout(router, layout_admin_layout)").unwrap();
         assert!(merged < wrapped && wrapped < laid_out, "children, then middleware, then layout:\n{admin_body}");
         let root_fn = code.split("fn router_root(").nth(1).unwrap().split("\n}\n").next().unwrap();
         assert!(!root_fn.contains("middleware"), "only its own folder");

@@ -14,7 +14,6 @@ struct Greeting<'a> {
 fn derive_and_macros_come_from_the_prelude() {
     let name = "Ada";
     assert_eq!(rsx! { <p>(name)</p> }.render().into_inner(), "<p>Ada</p>");
-    assert_eq!(maud! { p { (name) } }.render().into_inner(), "<p>Ada</p>");
     assert_eq!(Greeting { name }.render().into_inner(), r#"<p class="greeting">Hello, Ada</p>"#);
 }
 

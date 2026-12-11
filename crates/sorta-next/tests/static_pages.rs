@@ -1,7 +1,11 @@
 //! `.prerender()`, `sorta_next::export`, `sorta_next::exported` and `sorta_next::compression()` against a
 //! small hand-built site.
 
+mod support;
+
 use std::{fs, io::Read as _};
+use support::raw as trusted;
+use support::{doc, html};
 
 use axum::{
     Router,
@@ -10,11 +14,11 @@ use axum::{
     response::Redirect,
     routing::get,
 };
-use sorta_next::{Meta, Page, Prerender, export, exported, testing};
+use sorta_next::{Layout, Markup, Meta, Page, Prerender, export, exported, testing};
 use tower::ServiceExt as _;
 
-fn layout(meta: &Meta, children: &str) -> String {
-    format!("<!DOCTYPE html><html><title>{}</title><body>{children}</body></html>", meta.title)
+fn layout(meta: &Meta, children: &Markup) -> Layout {
+    doc(format!("<!DOCTYPE html><html><title>{}</title><body>{}</body></html>", meta.title, html(children)))
 }
 
 /// Long enough to be worth compressing.
@@ -23,11 +27,11 @@ fn text(name: &str) -> String {
 }
 
 async fn about() -> Page {
-    Page::new("About", text("about")).prerender()
+    Page::new("About", trusted(text("about"))).prerender()
 }
 
 async fn contact() -> Page {
-    Page::new("Contact", text("contact form")).prerender()
+    Page::new("Contact", trusted(text("contact form"))).prerender()
 }
 
 async fn contact_post() -> &'static str {
@@ -35,15 +39,15 @@ async fn contact_post() -> &'static str {
 }
 
 async fn docs_intro() -> Page {
-    Page::new("Intro", text("intro")).prerender()
+    Page::new("Intro", trusted(text("intro"))).prerender()
 }
 
 async fn dynamic() -> Page {
-    Page::new("Dynamic", text("dynamic"))
+    Page::new("Dynamic", trusted(text("dynamic")))
 }
 
 async fn gone() -> Page {
-    Page::new("Gone", "gone").status(StatusCode::NOT_FOUND).prerender()
+    Page::new("Gone", trusted("gone")).status(StatusCode::NOT_FOUND).prerender()
 }
 
 async fn moved() -> Redirect {
@@ -59,7 +63,7 @@ fn site() -> Router {
         .route("/dynamic", get(dynamic))
         .route("/gone", get(gone))
         .route("/moved", get(moved));
-    sorta_next::with_layout(router, layout)
+    sorta_next::__private::with_layout(router, layout)
 }
 
 const PATHS: &[&str] = &["/", "/about", "/contact", "/docs/intro", "/dynamic", "/moved"];
@@ -103,10 +107,10 @@ async fn exported_site() -> tempfile::TempDir {
 #[tokio::test]
 async fn prerender_marker_survives_layouts_and_changes_nothing_else() {
     async fn plain() -> Page {
-        Page::new("About", text("about"))
+        Page::new("About", trusted(text("about")))
     }
-    let marked = sorta_next::with_layout(Router::new().route("/", get(about)), layout);
-    let unmarked = sorta_next::with_layout(Router::new().route("/", get(plain)), layout);
+    let marked = sorta_next::__private::with_layout(Router::new().route("/", get(about)), layout);
+    let unmarked = sorta_next::__private::with_layout(Router::new().route("/", get(plain)), layout);
     let response = marked.clone().oneshot(request(Method::GET, "/", &[])).await.unwrap();
     assert_eq!(response.extensions().get::<Prerender>(), Some(&Prerender));
     let unmarked_response = unmarked.clone().oneshot(request(Method::GET, "/", &[])).await.unwrap();

@@ -3,7 +3,7 @@ use sorta_next::prelude::*;
 use crate::components::LogoLockup;
 use crate::constants::SITE_ORIGIN;
 
-pub fn layout(meta: &Meta, children: &str) -> String {
+pub fn layout(meta: &Meta, children: &Markup) -> impl Renderable {
     let full_title = format!("{} | Craft Code", meta.title);
     let description = meta.description.as_deref().unwrap_or("Book a call with Craft Code.");
     let canonical = format!("{SITE_ORIGIN}{}", meta.path);
@@ -42,7 +42,7 @@ pub fn layout(meta: &Meta, children: &str) -> String {
                 <link rel="preload" href="/assets/inter-latin-wght-normal.Dx4kXJAl.woff2" as="font" type="font/woff2" crossorigin>
                 <link rel="stylesheet" href=(crate::styles::HREF)>
                 // Whatever the page added with `.head(...)`: its own scripts.
-                (Raw::dangerously_create(&meta.head))
+                (&meta.head)
             </head>
             <body class="bg-background text-text antialiased">
                 <div class="mx-auto min-h-screen w-full max-w-[1060px] px-4 pb-16 pt-6 sm:px-6 lg:pt-10">
@@ -51,7 +51,7 @@ pub fn layout(meta: &Meta, children: &str) -> String {
                             <LogoLockup class="[--logo-h:2.25rem] sm:[--logo-h:2.5rem]" />
                         </a>
                     </header>
-                    <main>(Raw::dangerously_create(children))</main>
+                    <main>(children)</main>
                     <footer class="mt-8 flex justify-center gap-6 text-xs text-text/60">
                         <a href="/privacy" class="link-quiet">"Privacy Policy"</a>
                         <a href="/sms-terms" class="link-quiet">"SMS Terms"</a>
@@ -60,6 +60,4 @@ pub fn layout(meta: &Meta, children: &str) -> String {
             </body>
         </html>
     }
-    .render()
-    .into_inner()
 }

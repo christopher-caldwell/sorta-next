@@ -26,6 +26,7 @@ use crate::{Precompressed, negotiate};
 /// One embedded file, as `sorta_next_build` generates it. Every field is `'static` data in the
 /// binary.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct Asset {
     /// The URL it is served at, with a content hash in it.
     pub path: &'static str,
