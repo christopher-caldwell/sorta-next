@@ -71,6 +71,30 @@ was the largest single cost of the port. What worked:
   overlook and invisible to markup checks. Count the old build's `<style>` blocks and tick
   them off.
 
+### A site written for Tailwind 3
+
+The standalone binary is Tailwind 4. Markup written for Tailwind 3 mostly works, but these
+differences showed up in a computed-style comparison of a real port, and each needs a rule
+in `styles/app.css` or a renamed class:
+
+- `hover:` applies only on devices that can hover: `@custom-variant hover (&:hover);`.
+- Buttons lost the pointer cursor; borders default to the current color, not gray-200;
+  placeholders to the text color at half strength, not gray-400. Restore each in
+  `@layer base` if the design relied on it.
+- Renamed: Tailwind 3's `rounded-sm` is `rounded-xs`, `rounded` is `rounded-sm`,
+  `shadow-sm` is `shadow-xs`, `outline-none` is `outline-hidden`, `ring` is `ring-3`.
+- `space-y-*` puts the gap below every child but the last, where Tailwind 3 put it above
+  every shown child but the first and skipped children with the `hidden` attribute. A list
+  whose last item a script hides gets an extra gap. Define Tailwind 3's version under
+  another name (`@utility stack-y-* { & > :not([hidden]) ~ :not([hidden]) { margin-top:
+  calc(var(--spacing) * --value(integer)); margin-bottom: 0; } }`) or use `flex flex-col
+  gap-*`.
+- Colors with an opacity (`text-text/70`) compute to `oklab(...)` instead of `rgba(...)`,
+  and `rounded-full` to a huge length instead of `9999px`: the same on screen. Normalise
+  both before comparing computed styles.
+- Buttons inherit the font (`font: inherit`), so a parent's `tabular-nums` now reaches
+  buttons inside it, which Tailwind 3's reset dropped. Usually what the markup meant.
+
 ## Scripts: TypeScript to plain ES modules
 
 sorta-next has no bundler. Put each entry point in `scripts/` as a plain `.js` ES module,

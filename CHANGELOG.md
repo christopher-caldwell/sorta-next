@@ -24,3 +24,12 @@ First release. The API may change in any release before 0.1.
 - `testing` feature: in-process requests, form posts, pretty-printed HTML for snapshots,
   internal link checks.
 - Example sites: `examples/notes` (dynamic) and `examples/calendar` (static).
+
+Fixed while porting a real site (the CC Calendar booking pages) before release:
+
+- `rsx!`: a self-closed element that is not void (`<path d="..." />`, `<div />`) compiles
+  and is written with its closing tag (`<path d="..."></path>`), as CONVENTIONS already
+  said. It was a type error.
+- `sorta_next_build::tailwind` finds `tools/tailwindcss` in the crate's folder or any folder
+  above it, nearest first, not only in the workspace root, so a site crate beside its
+  workspace (`web/` next to `server/`) finds the repository's binary.

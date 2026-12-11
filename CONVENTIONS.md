@@ -551,6 +551,7 @@ HTML tags, with these differences from HTML and JSX:
 | `` `<X>` needs children `` / `` does not take children `` | | Write `<X>...</X>`, or `<X />`. |
 | `no method named `p` found for struct `XBuilder`` | Unknown prop | Check the component's parameters; the compiler suggests the nearest name. |
 | `` `<p>` is never closed `` / `` is not closed: found `</div>` `` | | Close the tag. Only void elements (`<br>`, `<input>`, `<meta>`...) may stay open. |
+| `` the trait `IntoHtml` is not implemented for `impl Renderable` `` at `Page::new` | The body comes from a function returning `impl Renderable` | Render it: `Page::new("Title", body().render())`. An `rsx!` block written in place needs nothing. |
 | `` `{` is not valid here `` | JSX habit, or `if`/`for` without `@` | `(expr)` for a value; `@if`, `@for`, `@match` for control flow. |
 | Two links, buttons, or a label and its field touch with no gap in the browser | `rsx!` keeps no whitespace between elements | Write `" "` between them: `</button> " " <a ...>`. Not `&nbsp;`, which stops them wrapping. |
 | `` a `<script>` without `src` ... is inline script `` | Code or an import map inline | Move the code to `scripts/name.js`; write `<script type="module" src=(crate::scripts::NAME)></script>`. Inline JSON data: `type="application/json"` or `"application/ld+json"`. |
@@ -855,8 +856,10 @@ the same. Either way there is one stylesheet per site, and no per-component scop
 give a component's rules their own class names.
 
 - `just setup` (once per machine; macOS or Linux, arm64 or x64) fetches the pinned Tailwind
-  release into `tools/tailwindcss` and checks its SHA-256. To use another binary, set `TAILWINDCSS_BIN`;
-  failing both, `tailwindcss` on `PATH` is used.
+  release into `tools/tailwindcss` and checks its SHA-256. The build uses the nearest
+  `tools/tailwindcss` in the site crate's folder or any folder above it, so a repository
+  can keep one at its root for a site crate that is not under the workspace root. To use
+  another binary, set `TAILWINDCSS_BIN`; failing both, `tailwindcss` on `PATH` is used.
 - `build.rs`:
 
   ```rust
@@ -900,8 +903,9 @@ no `[patch]`, no vendored crates, no workspace settings.
   0.7's compression pulls in). A site on another tower-http major links two copies of
   both; check with `cargo tree -d -e normal -p <site>`. (`examples/calendar/tests/dependencies.rs`
   checks it against the lockfile.)
-- **Tailwind** is needed only for `sorta_next_build::tailwind`: `TAILWINDCSS_BIN`, or
-  `tailwindcss` on `PATH` (`just setup` and `tools/` are this repository's). Plain CSS
+- **Tailwind** is needed only for `sorta_next_build::tailwind`: `TAILWINDCSS_BIN`, a
+  `tools/tailwindcss` in the site crate's folder or one above it (the repository root, say;
+  copy the `setup` recipe from this repository's justfile), or `tailwindcss` on `PATH`. Plain CSS
   (`sorta_next_build::stylesheet`) needs nothing.
 
 ### From a local checkout

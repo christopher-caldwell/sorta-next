@@ -102,7 +102,8 @@ pub fn generate_from(app_dir: &Path) -> String {
 /// with brotli and gzip copies made now. The site includes it and serves it with
 /// `.merge(sorta_next::assets::routes(styles::ASSETS))`.
 ///
-/// The binary is `TAILWINDCSS_BIN`, else `tools/tailwindcss` in the workspace root (from
+/// The binary is `TAILWINDCSS_BIN`, else the nearest `tools/tailwindcss` in the crate's
+/// folder or any folder above it (such as the workspace or repository root, from
 /// `just setup`), else `tailwindcss` on `PATH`. The output is minified when `PROFILE` is
 /// `release`. Fails the build, with Tailwind's stderr, if Tailwind fails.
 pub fn tailwind(input: &str) {
@@ -119,7 +120,7 @@ pub fn tailwind(input: &str) {
 
     let Some(binary) = find_tailwind(&manifest_dir) else {
         fail(
-            "tailwindcss not found. Run `just setup` in the workspace root to fetch tools/tailwindcss, or set TAILWINDCSS_BIN to a Tailwind 4 standalone binary.",
+            "tailwindcss not found. Put a Tailwind 4 standalone binary at tools/tailwindcss in this crate's folder or one above it (`just setup` in sorta-next fetches one), or set TAILWINDCSS_BIN to it.",
         );
     };
 
@@ -226,7 +227,7 @@ fn source_dirs(css: &str) -> Vec<String> {
     dirs
 }
 
-/// `TAILWINDCSS_BIN`, then `tools/tailwindcss` in the workspace root, then `PATH`.
+/// `TAILWINDCSS_BIN`, then the nearest `tools/tailwindcss` above the crate, then `PATH`.
 fn find_tailwind(manifest_dir: &Path) -> Option<PathBuf> {
     if let Some(path) = env::var_os("TAILWINDCSS_BIN") {
         let path = PathBuf::from(path);
@@ -238,14 +239,17 @@ fn find_tailwind(manifest_dir: &Path) -> Option<PathBuf> {
         }
         return Some(path);
     }
-    let workspace_tool = manifest_dir
-        .ancestors()
-        .find(|dir| fs::read_to_string(dir.join("Cargo.toml")).is_ok_and(|toml| toml.contains("[workspace]")))
-        .map(|root| root.join("tools/tailwindcss"));
-    if let Some(path) = workspace_tool.filter(|path| path.is_file()) {
+    if let Some(path) = nearest_tool(manifest_dir, "tailwindcss") {
         return Some(path);
     }
     env::split_paths(&env::var_os("PATH")?).map(|dir| dir.join("tailwindcss")).find(|path| path.is_file())
+}
+
+/// `tools/<name>` in `dir` or the nearest folder above it that has one. A site crate need not
+/// sit under its workspace root (a `web/` crate beside `server/`), so every folder up to the
+/// filesystem root is looked at, nearest first.
+fn nearest_tool(dir: &Path, name: &str) -> Option<PathBuf> {
+    dir.ancestors().map(|dir| dir.join("tools").join(name)).find(|path| path.is_file())
 }
 
 /// Stops the build script with one message, shown by cargo as an error.
@@ -406,6 +410,24 @@ fn sanitize(segment: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_nearest_tools_folder_above_the_crate_has_the_binary() {
+        let repo = tempfile::tempdir().unwrap();
+        let (server, web) = (repo.path().join("server"), repo.path().join("web"));
+        std::fs::create_dir_all(&server).unwrap();
+        std::fs::create_dir_all(web.join("src")).unwrap();
+        std::fs::write(server.join("Cargo.toml"), "[workspace]\nmembers = [\"../web\"]\n").unwrap();
+        assert_eq!(super::nearest_tool(&web, "tailwindcss"), None);
+        // In the repository root, beside the workspace rather than under it: found.
+        std::fs::create_dir_all(repo.path().join("tools")).unwrap();
+        std::fs::write(repo.path().join("tools/tailwindcss"), "").unwrap();
+        assert_eq!(super::nearest_tool(&web, "tailwindcss"), Some(repo.path().join("tools/tailwindcss")));
+        // One in the crate's own folder is nearer.
+        std::fs::create_dir_all(web.join("tools")).unwrap();
+        std::fs::write(web.join("tools/tailwindcss"), "").unwrap();
+        assert_eq!(super::nearest_tool(&web, "tailwindcss"), Some(web.join("tools/tailwindcss")));
+    }
+
     use super::*;
 
     fn segments(path: &str) -> Vec<String> {

@@ -159,11 +159,17 @@ impl ElementNode<Rsx> {
         input.parse::<Token![>]>()?;
 
         if solidus.is_some() {
-            Ok(Self::Element(Element {
-                name,
-                attrs,
-                body: ElementBody::Void,
-            }))
+            // Changed in sorta-next-rsx: `<path d="..." />` on an element that is not void
+            // is the element with no children, written out with its closing tag.
+            let body = if is_void {
+                ElementBody::Void
+            } else {
+                ElementBody::Normal {
+                    children: Nodes(Vec::new()),
+                    closing_name: None,
+                }
+            };
+            Ok(Self::Element(Element { name, attrs, body }))
         } else {
             let mut children = Vec::new();
 

@@ -497,7 +497,7 @@ diff -ruN a/src/html/syntaxes/rsx.rs b/src/html/syntaxes/rsx.rs
                  children.insert(
                      0,
                      Self::Component(Component {
-@@ -102,13 +143,17 @@
+@@ -102,28 +143,41 @@
      fn parse_element(input: ParseStream) -> syn::Result<Self> {
          input.parse::<Token![<]>()?;
  
@@ -516,7 +516,26 @@ diff -ruN a/src/html/syntaxes/rsx.rs b/src/html/syntaxes/rsx.rs
  
          let solidus = input.parse::<Option<Token![/]>>()?;
          input.parse::<Token![>]>()?;
-@@ -124,6 +169,9 @@
+ 
+         if solidus.is_some() {
+-            Ok(Self::Element(Element {
+-                name,
+-                attrs,
+-                body: ElementBody::Void,
+-            }))
++            // Changed in sorta-next-rsx: `<path d="..." />` on an element that is not void
++            // is the element with no children, written out with its closing tag.
++            let body = if is_void {
++                ElementBody::Void
++            } else {
++                ElementBody::Normal {
++                    children: Nodes(Vec::new()),
++                    closing_name: None,
++                }
++            };
++            Ok(Self::Element(Element { name, attrs, body }))
+         } else {
+             let mut children = Vec::new();
  
              while !(input.peek(CloseTagStart)) {
                  if input.is_empty() {
@@ -526,7 +545,7 @@ diff -ruN a/src/html/syntaxes/rsx.rs b/src/html/syntaxes/rsx.rs
                      children.insert(
                          0,
                          Self::Element(Element {
-@@ -140,10 +188,17 @@
+@@ -140,10 +194,17 @@
  
              let fork = input.fork();
              fork.parse::<CloseTagStart>()?;
@@ -545,7 +564,7 @@ diff -ruN a/src/html/syntaxes/rsx.rs b/src/html/syntaxes/rsx.rs
                  children.insert(
                      0,
                      Self::Element(Element {
-@@ -171,6 +226,19 @@
+@@ -171,6 +232,19 @@
  
  impl Parse for ElementNode<Rsx> {
      fn parse(input: ParseStream) -> syn::Result<Self> {
@@ -565,7 +584,7 @@ diff -ruN a/src/html/syntaxes/rsx.rs b/src/html/syntaxes/rsx.rs
          let lookahead = input.lookahead1();
  
          if lookahead.peek(Token![<]) {
-@@ -222,8 +290,16 @@
+@@ -222,8 +296,16 @@
                  &ident_string,
                  ident.span(),
              ))))
