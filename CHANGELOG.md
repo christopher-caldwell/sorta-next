@@ -33,3 +33,5 @@ Fixed while porting a real site (the CC Calendar booking pages) before release:
 - `sorta_next_build::tailwind` finds `tools/tailwindcss` in the crate's folder or any folder
   above it, nearest first, not only in the workspace root, so a site crate beside its
   workspace (`web/` next to `server/`) finds the repository's binary.
+- CONVENTIONS: where `static/` comes from in a deployed binary, and what to do when
+  `Page::new` refuses a body built by a function returning `impl Renderable`.

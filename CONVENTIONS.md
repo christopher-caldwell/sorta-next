@@ -612,7 +612,11 @@ let router = app::router()                       // the generated pages
 what handlers share (a database pool, API clients); pages take it as `State<AppState>`.
 
 Client scripts are not static files: see Scripts. `static/` (served by `ServeDir`) is for
-images, fonts and other files whose names you control.
+images, fonts and other files whose names you control. `env!("CARGO_MANIFEST_DIR")` is the build
+machine's path, so a binary deployed elsewhere (a Docker image's last stage) needs the
+folder copied in and its path passed at run time, such as an environment variable read in
+`main.rs` that defaults to `concat!(env!("CARGO_MANIFEST_DIR"), "/static")`. The stylesheet
+and scripts are embedded and need neither.
 
 ## Sitemaps
 
