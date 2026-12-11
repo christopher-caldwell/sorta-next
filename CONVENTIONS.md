@@ -9,26 +9,29 @@ from them.
 
 ## Starting a site
 
-Copy `examples/notes`, rename the package in its `Cargo.toml`, and delete what you do not
-need. A site is these files:
+Copy `examples/notes`, rename the package in its `Cargo.toml`, replace its `workspace = true`
+dependencies with the versions below, and delete what you do not need. A site is these files:
 
 ```toml
 # Cargo.toml
 [dependencies]
-axum.workspace = true
-tokio.workspace = true
-serde.workspace = true
-sorta-next = { workspace = true, features = ["export"] }   # export: the `export` subcommand
-hypertext.workspace = true        # rsx! expands to paths in this crate
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+serde = { version = "1", features = ["derive"] }
+sorta-next = { version = "0.0.1", features = ["export"] }   # export: the `export` subcommand
 
 [dev-dependencies]
-sorta-next = { workspace = true, features = ["testing"] }
+sorta-next = { version = "0.0.1", features = ["testing"] }
 insta = "1"
 tempfile = "3"                    # for tests that export
 
 [build-dependencies]
-sorta-next-build.workspace = true
+sorta-next-build = "0.0.1"
 ```
+
+Nothing else: `rsx!` reaches its runtime through `sorta-next`, so a site never names
+`hypertext` or `sorta-next-rsx`, and needs no `[patch]`. See "Adding sorta-next to a
+project" for a local checkout and for an existing workspace.
 
 ```rust
 // build.rs
@@ -140,10 +143,6 @@ module (`src/components.rs`, `src/forms.rs`), which they reach as `crate::...`. 
 markup: a component used by two pages, or needed outside `src/app` (by a test, a JSON
 endpoint rendering a fragment), belongs in `src/components`, since nothing outside a
 `page.rs` can reach what is defined in it.
-
-A crate that already has a module named `pages` (a host that adopted the framework)
-refers to its own module as `crate::pages`, everywhere: a bare `sorta_next::` is the framework
-crate, which wins only because paths without `crate::` look at external crates first.
 
 `app::FIXED_PATHS` is every page URL with no `[param]` or `[...rest]` segment, sorted:
 `export` visits it, and a sitemap is checked against it (see Sitemaps).
@@ -566,7 +565,7 @@ HTML tags, with these differences from HTML and JSX:
 | `no associated function or constant named `hx_get` found for struct `sorta_next::elements::div`` | An attribute HTML does not define on that element | Fix the name (the compiler suggests one). `data-*` and `aria-*` always work. For others, see below. |
 | `expected `&str`, found `String`` at a prop | | Borrow it: `title=(&post.title)`. |
 | `closure may outlive the current function, but it borrows `x`` (with a wrong hint to add `move`) | `rsx_borrow!` in a component, using a local | Use `rsx!` there. |
-| `use of moved value: `x``, with "variable moved due to use in closure" under `x` inside the markup and "value moved into closure here" under the whole `rsx!` | `rsx!` moves every variable it names into its block, even in `(x.is_some())`; the later use of `x` is the error | In order of preference: bind what the markup needs before it (`let logged_in = x.is_some();`, a copy or a `&str`) and name that; or take a reference first (`let x_ref = &x;` and name `x_ref`); or use `rsx_borrow!`, if the block is rendered before `x` goes away (a page body, not a component's return). Clone only a value the markup must own. `tests/ui/pass/values_used_after_rsx.rs` shows all three. |
+| `use of moved value: `x``, with "variable moved due to use in closure" under `x` inside the markup and "value moved into closure here" under the whole `rsx!` | `rsx!` moves every variable it names into its block, even in `(x.is_some())`; the later use of `x` is the error | In order of preference: bind what the markup needs before it (`let logged_in = x.is_some();`, a copy or a `&str`) and name that; or take a reference first (`let x_ref = &x;` and name `x_ref`); or use `rsx_borrow!`, if the block is rendered before `x` goes away (a page body, not a component's return). Clone only a value the markup must own. `crates/sorta-next/tests/ui/pass/values_used_after_rsx.rs` shows all three. |
 | `cannot move out of `x` because it is borrowed` near `rsx!` | `rsx_borrow!` borrowed `x`, then `x` was moved | Render (or return) the block before moving `x`, or move a clone. |
 | `cannot find `not_found` in `app`` | No `src/app/not_found.rs` | Add it. |
 | `error[E0507]: cannot move out of ..., a captured variable in an `Fn` closure`, pointing at a whole `rsx!` block | `@for x in some_iterator` | Collect it into a `Vec` first and loop over `&vec`. |
@@ -593,7 +592,7 @@ use sorta_next::prelude::*;
 
 #[allow(non_upper_case_globals)]
 pub trait HtmxAttributes: GlobalAttributes {
-    const hx_get: hypertext::validation::Attribute = hypertext::validation::Attribute;
+    const hx_get: sorta_next::hypertext::validation::Attribute = sorta_next::hypertext::validation::Attribute;
 }
 impl<T: GlobalAttributes> HtmxAttributes for T {}
 ```
@@ -664,6 +663,24 @@ Nothing runs inline: `rsx!` refuses a `<script>` without `src`, `on*` attributes
 
 Load a script where it is needed: a component renders its own tag (see Components), a page
 uses `.head(rsx! { <script type="module" src=(crate::scripts::BOOKING)></script> })`.
+
+### A bundler instead
+
+The framework's position, in one place: plain `.js` modules in `scripts/`, handled as
+above, are the built-in path, and the only one. A site that needs TypeScript, npm packages
+or bundling may keep its own bundler (Vite, esbuild, ...) instead, and the framework stays
+out of it:
+
+1. The bundler writes hashed files and a manifest (`dist/.vite/manifest.json`, say) into a
+   folder of the site. Do not call `sorta_next_build::scripts`.
+2. Serve that folder as static files in `main.rs` (`tower_http::services::ServeDir`, with
+   a long `cache-control` for the hashed names), as any other files.
+3. Read the manifest (in `build.rs`, or at startup) into the `<script type="module" src=...>`
+   and `<link>` tags each entry needs, and hand them to the layout as data:
+   `Page::with(Entry("booking"))` from a page, or a field of `AppState`, read by the root
+   layout and emitted in `<head>`.
+
+Nothing more is built in: no manifest reader, no dev-server proxy, no hot reload.
 
 ## Static pages and compression
 
@@ -825,7 +842,8 @@ the check is that the page went through the generated router, not that a layout 
 - The component macro's and `rsx!`'s compile errors are tested with `trybuild` in
   `crates/sorta-next/tests/ui/` (driver `tests/ui/main.rs`). After a compiler upgrade or an intended change to a message,
   regenerate the `.stderr` files with `TRYBUILD=overwrite cargo test -p sorta-next --test ui`.
-  The toolchain is pinned in `rust-toolchain.toml` because those files depend on it.
+  The toolchain is pinned in `rust-toolchain.toml` because those files depend on it; on any
+  other compiler the test says so and passes without comparing.
 
 ## Styles
 
@@ -871,74 +889,52 @@ give a component's rules their own class names.
   generate a rule. Choose between whole names instead:
   `class=(if active { "text-primary" } else { "text-text" })`.
 
-## Using pages in another workspace
+## Adding sorta-next to a project
 
-The three crates are self-contained (no workspace-inherited keys), so they drop into any
-Cargo workspace. To add pages to one:
+A site depends on two crates from crates.io, as in "Starting a site": `sorta-next` and,
+in `[build-dependencies]`, `sorta-next-build`. They work in any Cargo workspace, or none;
+no `[patch]`, no vendored crates, no workspace settings.
 
-1. Copy, keeping the relative layout:
-   - `crates/sorta-next`, `crates/sorta-next-build`, `crates/sorta-next-macros` (into the workspace's
-     crates folder; the paths below assume `crates/`),
-   - `vendor/hypertext-macros` and `vendor/hypertext-macros.patch` (into `vendor/`),
-   Each crate folder carries its own `rustfmt.toml` (the style it is formatted in), so
-   `cargo fmt --check` stays clean for the crates without touching the host's code: copy
-   the folders whole, and do not move that file to the workspace root, where it would
-   reformat everything else.
-   Leave out `crates/sorta-next/tests/ui` unless the workspace uses the toolchain in this
-   repository's `rust-toolchain.toml`: its `.stderr` files are compiler output for that
-   version, so `cargo test` fails on any other. Copy everything else: no other test reads
-   anything outside its own crate.
-2. In the workspace's `Cargo.toml`:
+- **Rust 1.88 or later** (edition 2024 and `let` chains). `just msrv` checks it.
+- **tower-http 0.7.** sorta-next uses tower-http 0.7 and brotli 9 (the version tower-http
+  0.7's compression pulls in). A site on another tower-http major links two copies of
+  both; check with `cargo tree -d -e normal -p <site>`. (`examples/calendar/tests/dependencies.rs`
+  checks it against the lockfile.)
+- **Tailwind** is needed only for `sorta_next_build::tailwind`: `TAILWINDCSS_BIN`, or
+  `tailwindcss` on `PATH` (`just setup` and `tools/` are this repository's). Plain CSS
+  (`sorta_next_build::stylesheet`) needs nothing.
 
-   ```toml
-   [workspace]
-   resolver = "3"                # the crates are edition 2024
-   members = ["crates/*", ...]   # must include the three crates and the site
-   exclude = ["vendor"]          # the vendored macros are a patch, not a member
+### From a local checkout
 
-   [patch.crates-io]
-   hypertext-macros = { path = "vendor/hypertext-macros" }
-   ```
+Before a release is on crates.io, or to try a change to the framework, depend on a checkout
+of this repository by path instead (paths relative to the site's `Cargo.toml`):
 
-   The patch is not optional: without it `rsx!` components and the unclosed-tag errors do
-   not work.
-3. In the site's `Cargo.toml` (paths relative to the site):
+```toml
+[dependencies]
+sorta-next = { path = "../sorta-next/crates/sorta-next", features = ["export"] }
 
-   ```toml
-   [dependencies]
-   axum = "0.8"
-   tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
-   tower-http = { version = "0.7", features = ["fs"] }   # if the site uses it: 0.7, as pages does
-   pages = { path = "../../crates/sorta-next", features = ["export"] }
-   hypertext = "0.12"
+[dev-dependencies]
+sorta-next = { path = "../sorta-next/crates/sorta-next", features = ["testing"] }
 
-   [dev-dependencies]
-   pages = { path = "../../crates/sorta-next", features = ["testing"] }
+[build-dependencies]
+sorta-next-build = { path = "../sorta-next/crates/sorta-next-build" }
+```
 
-   [build-dependencies]
-   sorta-next-build = { path = "../../crates/sorta-next-build" }
-   ```
+Cargo finds `sorta-next-rsx` and `sorta-next-macros` through those. `just acceptance` builds
+exactly such a site, outside this workspace, on every `just check`.
 
-   pages uses tower-http 0.7 and brotli 9 (the version tower-http 0.7's compression pulls
-   in). A site on another tower-http major links two copies of both; check with
-   `cargo tree -d -e normal -p <site>`. (In this repository, `examples/calendar/tests/dependencies.rs`
-   checks it against the lockfile.)
-4. Write the site as in "Starting a site". Plain CSS (`sorta_next_build::stylesheet`) needs
-   nothing else; `sorta_next_build::tailwind` needs the Tailwind binary (`TAILWINDCSS_BIN`, or
-   `tailwindcss` on `PATH`; `just setup` and `tools/` are this repository's).
+## The rsx fork and hypertext
 
-Rust 1.88 or later is needed (edition 2024 and `let` chains). Checked by building a one-page
-site in a fresh workspace with Rust 1.94.0 and 1.99.1.
+`rsx!` and `maud!` come from `crates/sorta-next-rsx`, a fork of `hypertext-macros` 0.12.1:
+components built through a checked builder; errors for unclosed tags, `{...}`, `[...]` on a
+prop and inline script; and generated paths through `::sorta_next::__private::hypertext`,
+so sites need no `hypertext` dependency. `crates/sorta-next-rsx/hypertext-macros-0.12.1.patch`
+is the whole difference from upstream. The runtime is the unmodified `hypertext` crate,
+pinned to `=0.12.1` in `crates/sorta-next/Cargo.toml` (the generated code calls its
+macro-facing items), and re-exported as `sorta_next::hypertext`.
 
-## Upgrading hypertext
-
-`rsx!` comes from a patched copy of `hypertext-macros` in `vendor/`. The changes (components
-built through a checked builder; errors for unclosed tags, `[...]` on a prop and inline
-script) are kept as
-`vendor/hypertext-macros.patch`.
-
-- To upgrade: set the new `hypertext` version in `Cargo.toml`, run `cargo fetch`, then
-  `just vendor-hypertext <version>`. It rebuilds `vendor/hypertext-macros` from the release
-  and applies the patch; if a hunk fails, `patch` names it. Then `cargo test --workspace`.
-- After editing `vendor/hypertext-macros` by hand, run `just vendor-hypertext-diff` to
-  rewrite the patch file.
+- After editing `crates/sorta-next-rsx/src`, run `just rsx-diff` to rewrite the patch file.
+- To move to a new hypertext release: `just rsx-refork <version>` rebuilds the fork's
+  `src` from that release plus the patch (a hunk that no longer applies is named); then set
+  `hypertext = "=<version>"`, rename the patch file with `just rsx-diff <version>`, and run
+  `just check`. The fork's version and sorta-next's go up together.

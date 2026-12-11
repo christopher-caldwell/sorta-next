@@ -1,0 +1,26 @@
+# Changelog
+
+All crates in this repository (`sorta-next`, `sorta-next-build`, `sorta-next-macros`,
+`sorta-next-rsx`) share one version and are released together.
+
+## 0.0.1 (unreleased)
+
+First release. The API may change in any release before 0.1.
+
+- File routing: `page.rs`, `layout.rs`, `middleware.rs` and `not_found.rs` under
+  `src/app`, with `[param]`, `[...rest]` and `(group)` folders, generated into an axum
+  `Router` by `sorta_next_build::generate()`.
+- `Page`, `Meta` and `Layout`: titles, descriptions, statuses, headers, `<head>` additions,
+  typed data for layouts (`Page::with`, `Meta::get`/`require`), weak `ETag`s and `304`s for
+  rendered pages.
+- `rsx!` and `maud!` (from `sorta-next-rsx`, a fork of hypertext-macros 0.12.1) and
+  `#[component]` with required, optional and defaulted props, checked at compile time,
+  including refusing inline script for a strict CSP.
+- Forms as plain handlers in `page.rs` (`post`, `put`, `patch`, `delete`).
+- One stylesheet per site (Tailwind standalone or plain CSS) and plain `.js` client
+  scripts, hashed into their URLs, embedded and precompressed at build time.
+- `.prerender()` pages exported to files at build time (`export` feature) and served from
+  them (`exported::serve`); fast compression for pages rendered per request.
+- `testing` feature: in-process requests, form posts, pretty-printed HTML for snapshots,
+  internal link checks.
+- Example sites: `examples/notes` (dynamic) and `examples/calendar` (static).

@@ -1,7 +1,7 @@
-# Porting an existing site to pages
+# Porting an existing site to sorta-next
 
-Advice for moving an Astro or Next site onto pages, from porting a 23-page Astro site.
-Nothing here is a framework feature: pages has none for migration. Everything the port
+Advice for moving an Astro or Next site onto sorta-next, from porting a 23-page Astro site.
+Nothing here is a framework feature: sorta-next has none for migration. Everything the port
 uses is the ordinary API in [CONVENTIONS.md](CONVENTIONS.md); read that first.
 
 ## Before you start
@@ -12,7 +12,8 @@ uses is the ordinary API in [CONVENTIONS.md](CONVENTIONS.md); read that first.
 - **Record the old headers.** For every path, record all response headers twice, with no
   `Accept-Encoding` and with `br`. A header diff is the check most likely to catch a
   mistake no other check sees.
-- **Add pages to the workspace** as in CONVENTIONS, "Using pages in another workspace".
+- **Add the dependency** as in CONVENTIONS, "Adding sorta-next to a project": two crates
+  from crates.io, or by path from a local checkout before a release.
 
 ## Order of work
 
@@ -32,7 +33,7 @@ uses is the ordinary API in [CONVENTIONS.md](CONVENTIONS.md); read that first.
 
 ## Where the old framework's ideas go
 
-| In the old site | In pages |
+| In the old site | In sorta-next |
 |---|---|
 | A page's frontmatter or props passed to a layout (`documentTitle`, an Open Graph image) | `Page::with(value)` and `meta.get::<T>()` in the layout |
 | A layout that needs site configuration | A `static` set in `main` (CONVENTIONS, "Data for layouts") |
@@ -51,7 +52,7 @@ uses is the ordinary API in [CONVENTIONS.md](CONVENTIONS.md); read that first.
 
 ## Styles: from scoped blocks to one stylesheet
 
-pages has one stylesheet per site and no scoped styles. Converting scoped `<style>` blocks
+sorta-next has one stylesheet per site and no scoped styles. Converting scoped `<style>` blocks
 was the largest single cost of the port. What worked:
 
 - **Give every component and page root a class of its own**, if it has none, and prefix
@@ -72,7 +73,9 @@ was the largest single cost of the port. What worked:
 
 ## Scripts: TypeScript to plain ES modules
 
-pages has no bundler. Put each entry point in `scripts/` as a plain `.js` ES module.
+sorta-next has no bundler. Put each entry point in `scripts/` as a plain `.js` ES module,
+or keep the old bundler and hand its manifest's tags to the layout (CONVENTIONS, "A bundler
+instead"). The rest of this section is for the first way.
 
 - Strip the types by hand, or compile once with `tsc --target es2022 --module es2022` and
   keep the output as the new source. JSDoc comments (`/** @param {HTMLElement} root */`)
