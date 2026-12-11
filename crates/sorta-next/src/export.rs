@@ -1,9 +1,10 @@
-//! Writing `.prerender()` pages to files at build time: the `export` feature.
+//! Writing `.prerender()` pages, and extra routes, to files at build time: the `export` feature.
 //!
 //! A site wires it as a subcommand in `main.rs`, `<site> export <dir>`:
 //!
 //! ```ignore
-//! match sorta_next::export::export(router(), app::FIXED_PATHS, Path::new(&dir)).await {
+//! let routes = sorta_next::export::Routes::new(app::FIXED_PATHS).file("/robots.txt").file("/sitemap.xml");
+//! match sorta_next::export::export(site(), routes, Path::new(&dir)).await {
 //!     Ok(report) => print!("{report}"),
 //!     Err(error) => { eprintln!("export: {error}"); std::process::exit(1) }
 //! }
@@ -25,33 +26,80 @@ use axum::{
 
 use crate::{
     Prerender,
-    exported::{Bypass, MARKER_FILE, page_dir},
+    exported::{Bypass, MARKER_FILE, MARKER_TEXT, file_path, page_dir},
 };
 
 /// Brotli's best quality, and its largest window (4 MiB) that common decoders accept.
 const BROTLI_QUALITY: u32 = 11;
 const BROTLI_WINDOW: u32 = 22;
 
-/// What [`export`] did, one entry per path asked for. Its `Display` prints one line per page.
+/// What to export: the URL of every page to visit, and the extra fixed routes to write as files.
+///
+/// Pages come from `app::FIXED_PATHS`: those marked `.prerender()` are written, the rest
+/// skipped. A file is a route a site adds itself (`robots.txt`, a sitemap, `security.txt`) and
+/// names here on purpose: it is written whatever it is, so it must answer `200` the same for
+/// every request, as a prerendered page does.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct Routes {
+    pages: Vec<String>,
+    files: Vec<String>,
+}
+
+impl Routes {
+    /// Visits each of `pages`, normally `app::FIXED_PATHS`.
+    pub fn new(pages: &[&str]) -> Self {
+        Self { pages: pages.iter().map(|path| (*path).to_owned()).collect(), files: Vec::new() }
+    }
+
+    /// Also writes the route at `path` (`"/robots.txt"`) as a file, with its content type.
+    /// Repeatable.
+    pub fn file(mut self, path: &str) -> Self {
+        self.files.push(path.to_owned());
+        self
+    }
+}
+
+impl From<&[&str]> for Routes {
+    fn from(pages: &[&str]) -> Self {
+        Self::new(pages)
+    }
+}
+
+impl<const N: usize> From<&[&str; N]> for Routes {
+    fn from(pages: &[&str; N]) -> Self {
+        Self::new(pages)
+    }
+}
+
+/// What [`export`] did, one entry per path asked for. Its `Display` prints one line per path.
 #[derive(Debug, Default)]
+#[non_exhaustive]
 pub struct Report {
-    /// Pages written, in the order asked for.
+    /// Pages and files written, in the order asked for: pages, then files.
     pub written: Vec<Written>,
     /// Pages not marked `.prerender()`: they stay rendered per request.
     pub skipped: Vec<Skipped>,
 }
 
-/// One page [`export`] wrote, with the size of each file in bytes.
+/// One page or file [`export`] wrote, with the size of each file in bytes.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct Written {
     pub path: String,
-    pub html: usize,
-    pub br: usize,
-    pub gz: usize,
+    /// An extra route from [`Routes::file`], not a page.
+    pub file: bool,
+    /// The original, uncompressed.
+    pub bytes: usize,
+    /// The brotli copy, if it is smaller than the original.
+    pub br: Option<usize>,
+    /// The gzip copy, if it is smaller than the original.
+    pub gz: Option<usize>,
 }
 
 /// One page [`export`] did not write, because it is not marked `.prerender()`.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct Skipped {
     pub path: String,
     pub status: StatusCode,
@@ -64,12 +112,22 @@ impl fmt::Display for Report {
         let width = self
             .written
             .iter()
-            .map(|page| page.path.len())
+            .map(|written| written.path.len())
             .chain(self.skipped.iter().map(|page| page.path.len()))
             .max()
             .unwrap_or(0);
-        for page in &self.written {
-            writeln!(f, "{:<width$}  exported  html {} B, br {} B, gz {} B", page.path, page.html, page.br, page.gz)?;
+        let size =
+            |name: &str, bytes: Option<usize>| bytes.map_or(String::new(), |bytes| format!(", {name} {bytes} B"));
+        for written in &self.written {
+            writeln!(
+                f,
+                "{:<width$}  exported  {} {} B{}{}",
+                written.path,
+                if written.file { "file" } else { "html" },
+                written.bytes,
+                size("br", written.br),
+                size("gz", written.gz),
+            )?;
         }
         for page in &self.skipped {
             writeln!(
@@ -85,16 +143,21 @@ impl fmt::Display for Report {
 /// Why [`export`] failed. Nothing in the directory has been changed unless the error is
 /// [`Error::Io`] while writing.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// The directory is not empty and has no marker file from an earlier export.
     UnsafeDir(PathBuf),
-    /// A page marked `.prerender()` answered something other than 200 OK.
+    /// A page marked `.prerender()`, or a [`Routes::file`], answered something other than 200 OK.
     Status {
         path: String,
         status: StatusCode,
+        /// It was named with [`Routes::file`], not marked `.prerender()`.
+        file: bool,
     },
     /// A path that cannot name a file inside the directory.
     BadPath(String),
+    /// A file that is also a page, or a folder of one, or two routes that write the same file.
+    Clash(String),
     Io {
         path: PathBuf,
         error: io::Error,
@@ -109,13 +172,21 @@ impl fmt::Display for Error {
                 "refusing to export into {}: it is not empty and has no {MARKER_FILE} file, so no earlier export wrote it. Export deletes everything in its directory; give it a new or empty one.",
                 dir.display()
             ),
-            Error::Status { path, status } => write!(
+            Error::Status { path, status, file: false } => write!(
                 f,
                 "{path} is marked .prerender() but answered {status}. Only a page that always answers 200 OK can be exported; remove .prerender() from a page that can fail, redirect or 404."
             ),
+            Error::Status { path, status, file: true } => write!(
+                f,
+                "{path} is exported as a file but answered {status}. Only a route that always answers 200 OK can be exported; remove it from Routes::file."
+            ),
             Error::BadPath(path) => write!(
                 f,
-                "{path:?} cannot be exported: a path must start with `/` and have no empty, `.` or `..` segment and no trailing `/`."
+                "{path:?} cannot be exported: a path must start with `/` and have no empty, `.` or `..` segment and no trailing `/`, and a file cannot be `/`."
+            ),
+            Error::Clash(path) => write!(
+                f,
+                "{path} cannot be exported as a file: it is also a page or the folder of one, or another route writes the same file."
             ),
             Error::Io { path, error } => write!(f, "{}: {error}", path.display()),
         }
@@ -135,55 +206,108 @@ fn io(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
     move |error| Error::Io { path: path.to_path_buf(), error }
 }
 
-/// Renders each of `paths` through `router`, in-process, and writes every response marked
-/// [`Page::prerender`](crate::Page::prerender) to `dir`: `<dir>/<path>/index.html` (`/` is
-/// `<dir>/index.html`), plus `index.html.br` (brotli, best quality) and `index.html.gz`
-/// (gzip level 9). Unmarked responses are skipped. Pass `app::FIXED_PATHS`: every page URL
-/// without a path parameter.
+/// Renders each of `routes` through `router`, in-process, and writes to `dir`: every
+/// response marked [`Page::prerender`](crate::Page::prerender) as `<dir>/<path>/index.html`
+/// (`/` is `<dir>/index.html`), and every [`Routes::file`] as `<dir><path>`
+/// (`/robots.txt` is `<dir>/robots.txt`), each with a brotli copy (`.br`, best quality) and a
+/// gzip copy (`.gz`, level 9) where that is smaller. Unmarked pages are skipped. Pass
+/// `app::FIXED_PATHS`, every page URL without a path parameter, or [`Routes`] built from it.
 ///
 /// `dir` ends up holding this export and nothing else: if it exists, everything in it is
-/// deleted first, but only if an earlier export wrote it (it has the marker file
-/// [`MARKER_FILE`]) or it is empty. Every page is rendered before anything is deleted, so a
-/// failing page leaves the previous export as it was.
+/// deleted first, but only if an earlier export wrote it (it has the marker file) or it is
+/// empty. Everything is rendered before anything is deleted, so a failing page leaves the
+/// previous export as it was.
 ///
 /// Requests carry an extension that makes [`exported::serve`](crate::exported::serve) pass
 /// them to the router, so exporting while an export directory is configured renders fresh
 /// pages.
-pub async fn export(router: Router, paths: &[&str], dir: &Path) -> Result<Report, Error> {
+pub async fn export(router: Router, routes: impl Into<Routes>, dir: &Path) -> Result<Report, Error> {
+    let routes = routes.into();
     check_dir(dir)?;
 
     let mut report = Report::default();
-    let mut pages = Vec::new();
-    for &path in paths {
-        let target = page_dir(dir, path).ok_or_else(|| Error::BadPath(path.to_owned()))?;
-        let mut request = Request::get(path).body(Body::empty()).map_err(|_| Error::BadPath(path.to_owned()))?;
-        request.extensions_mut().insert(Bypass);
-        let response = crate::fetch_request(&router, request).await;
-        let (marked, status, body) = (response.extensions.get::<Prerender>().is_some(), response.status, response.body);
+    // (url path, original file, is a file route, body, content type)
+    let mut outputs: Vec<(String, PathBuf, bool, axum::body::Bytes, String)> = Vec::new();
+    for path in &routes.pages {
+        let target = page_dir(dir, path).ok_or_else(|| Error::BadPath(path.clone()))?;
+        let response = render(&router, path).await?;
+        let marked = response.extensions.get::<Prerender>().is_some();
         if !marked {
-            report.skipped.push(Skipped { path: path.to_owned(), status, bytes: body.len() });
-        } else if status != StatusCode::OK {
-            return Err(Error::Status { path: path.to_owned(), status });
+            report.skipped.push(Skipped { path: path.clone(), status: response.status, bytes: response.body.len() });
+        } else if response.status != StatusCode::OK {
+            return Err(Error::Status { path: path.clone(), status: response.status, file: false });
         } else {
-            pages.push((path, target, body));
+            outputs.push((path.clone(), target.join("index.html"), false, response.body, String::new()));
+        }
+    }
+    for path in &routes.files {
+        let target = file_path(dir, path).ok_or_else(|| Error::BadPath(path.clone()))?;
+        let folder = format!("{path}/");
+        if routes.pages.iter().any(|page| page == path || page.starts_with(&folder)) {
+            return Err(Error::Clash(path.clone()));
+        }
+        let response = render(&router, path).await?;
+        if response.status != StatusCode::OK {
+            return Err(Error::Status { path: path.clone(), status: response.status, file: true });
+        }
+        let content_type = response
+            .headers
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| !value.contains(['\t', '\n']))
+            .unwrap_or("application/octet-stream")
+            .to_owned();
+        outputs.push((path.clone(), target, true, response.body, content_type));
+    }
+    // Two files, or a file and a page's copy, must not write the same path.
+    let mut taken = std::collections::HashSet::new();
+    for (path, original, ..) in &outputs {
+        for suffix in ["", ".br", ".gz"] {
+            let mut name = original.as_os_str().to_owned();
+            name.push(suffix);
+            if !taken.insert(PathBuf::from(name)) {
+                return Err(Error::Clash(path.clone()));
+            }
         }
     }
 
     clear_dir(dir)?;
-    let marker = dir.join(MARKER_FILE);
-    fs::write(&marker, "Written by `<site> export`. The next export deletes everything in this directory.\n")
-        .map_err(io(&marker))?;
-    for (path, target, html) in pages {
-        fs::create_dir_all(&target).map_err(io(&target))?;
-        let br = brotli(&html);
-        let gz = gzip(&html);
-        for (name, bytes) in [("index.html", &html[..]), ("index.html.br", &br), ("index.html.gz", &gz)] {
-            let file = target.join(name);
-            fs::write(&file, bytes).map_err(io(&file))?;
+    let mut marker = String::from(MARKER_TEXT);
+    marker.push('\n');
+    for (path, _, file, _, content_type) in &outputs {
+        if *file {
+            marker.push_str(&format!("file\t{path}\t{content_type}\n"));
         }
-        report.written.push(Written { path: path.to_owned(), html: html.len(), br: br.len(), gz: gz.len() });
+    }
+    let marker_path = dir.join(MARKER_FILE);
+    fs::write(&marker_path, marker).map_err(io(&marker_path))?;
+    for (path, original, file, body, _) in outputs {
+        if let Some(parent) = original.parent() {
+            fs::create_dir_all(parent).map_err(io(parent))?;
+        }
+        fs::write(&original, &body).map_err(io(&original))?;
+        let mut written = Written { path, file, bytes: body.len(), br: None, gz: None };
+        for (suffix, bytes) in [(".br", brotli(&body)), (".gz", gzip(&body))] {
+            if bytes.len() < body.len() {
+                let mut name = original.as_os_str().to_owned();
+                name.push(suffix);
+                let name = PathBuf::from(name);
+                fs::write(&name, &bytes).map_err(io(&name))?;
+                match suffix {
+                    ".br" => written.br = Some(bytes.len()),
+                    _ => written.gz = Some(bytes.len()),
+                }
+            }
+        }
+        report.written.push(written);
     }
     Ok(report)
+}
+
+async fn render(router: &Router, path: &str) -> Result<crate::Fetched, Error> {
+    let mut request = Request::get(path).body(Body::empty()).map_err(|_| Error::BadPath(path.to_owned()))?;
+    request.extensions_mut().insert(Bypass);
+    Ok(crate::fetch_request(router, request).await)
 }
 
 /// Fails unless `dir` is missing, empty, or has the marker file.

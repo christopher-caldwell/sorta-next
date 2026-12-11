@@ -1,4 +1,5 @@
-//! Serving pages that `<site> export <dir>` wrote to files.
+//! Serving what `<site> export <dir>` wrote to files: the `.prerender()` pages, and any extra
+//! routes the export was asked for (`robots.txt`, a sitemap, `security.txt`).
 //!
 //! ```ignore
 //! let router = app::router().with_state(state).layer(sorta_next::compression());
@@ -8,19 +9,24 @@
 //! };
 //! ```
 //!
-//! [`serve`] scans the directory once, at startup, into an [`Index`] of URL paths. A GET or
-//! HEAD for an indexed path is answered from the file; every other request, and every path
-//! that was not exported, goes to the router as if this layer were not there. Restart the
-//! server after a new export: the index is not rescanned.
+//! [`serve`] reads the directory once, at startup. A GET or HEAD for an exported path is
+//! answered from the file; every other request, and every path that was not exported, goes to
+//! the router as if this layer were not there. Restart the server after a new export: the
+//! directory is not read again.
+//!
+//! A site that wants a log line saying which mode is on, or an error to handle instead of a
+//! panic, opens the directory itself with [`Dir::open`] and serves it with [`Dir::serve`].
 //!
 //! On disk, the page for `/a/b` is `<dir>/a/b/index.html`, with `index.html.br` and
-//! `index.html.gz` beside it; `/` is `<dir>/index.html`. [`page_dir`] maps one to the other.
+//! `index.html.gz` beside it; `/` is `<dir>/index.html`. An extra route `/robots.txt` is
+//! `<dir>/robots.txt`, with `.br` and `.gz` copies where they are smaller. What the export
+//! wrote, and with which content type, is listed in the marker file `.sorta-next-export`.
 
 use std::{
     collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, RwLock},
+    sync::Arc,
     time::SystemTime,
 };
 
@@ -37,7 +43,15 @@ use crate::{Precompressed, negotiate};
 
 /// The file a previous export leaves in the export directory's root. `sorta_next::export` only
 /// empties a directory that has it, and [`serve`] only serves one that has it.
-pub const MARKER_FILE: &str = ".sorta-next-export";
+pub(crate) const MARKER_FILE: &str = ".sorta-next-export";
+
+/// What the marker file says first. The lines after it, `file<TAB>/path<TAB>content-type`,
+/// are the extra routes the export wrote.
+pub(crate) const MARKER_TEXT: &str =
+    "Written by `<site> export`. The next export deletes everything in this directory.";
+
+/// The content type of an exported page.
+const HTML: &str = "text/html; charset=utf-8";
 
 /// The response extension on every response answered from an exported file, so later layers
 /// can tell it from a rendered one. Such responses also carry [`Precompressed`].
@@ -53,7 +67,7 @@ pub(crate) struct Bypass;
 /// exported page can have: it must start with `/`, and have no empty, `.` or `..` segment,
 /// no trailing `/` (other than `/` itself), and no `\` or NUL. The query string is not part
 /// of the path. Such a path names a directory inside the export directory and nothing else.
-pub fn key(path: &str) -> Option<&str> {
+pub(crate) fn key(path: &str) -> Option<&str> {
     if path == "/" {
         return Some(path);
     }
@@ -65,7 +79,7 @@ pub fn key(path: &str) -> Option<&str> {
 /// The directory that holds the exported files for URL `path` under `dir`: `dir` itself for
 /// `/`, `dir/a/b` for `/a/b`. `None` if [`key`] rejects the path, so the result never
 /// leaves `dir`.
-pub fn page_dir(dir: &Path, path: &str) -> Option<PathBuf> {
+pub(crate) fn page_dir(dir: &Path, path: &str) -> Option<PathBuf> {
     let path = key(path)?;
     let mut out = dir.to_path_buf();
     for segment in path.split('/').filter(|segment| !segment.is_empty()) {
@@ -74,10 +88,10 @@ pub fn page_dir(dir: &Path, path: &str) -> Option<PathBuf> {
     Some(out)
 }
 
-/// One stored encoding of a page.
+/// One stored encoding of a page or file.
 #[derive(Clone, Debug)]
 struct File {
-    /// `br`, `gzip`, or `None` for the HTML itself.
+    /// `br`, `gzip`, or `None` for the original.
     encoding: Option<&'static str>,
     path: PathBuf,
     etag: HeaderValue,
@@ -86,24 +100,31 @@ struct File {
     modified: SystemTime,
 }
 
-/// The stored files of one exported page: the HTML, and whichever of its brotli and gzip
+/// The stored files of one exported URL: the original, and whichever of its brotli and gzip
 /// copies exist.
 #[derive(Clone, Debug)]
-pub struct Entry {
-    /// Best first: brotli, gzip, then the HTML itself, which is always present.
+struct Entry {
+    content_type: HeaderValue,
+    /// Best first: brotli, gzip, then the original, which is always present.
     files: Vec<File>,
 }
 
 impl Entry {
-    /// Reads the metadata (not the contents) of `index.html`, `index.html.br` and
-    /// `index.html.gz` in `page_dir`. `Ok(None)` if there is no `index.html`. Symbolic links
-    /// are not followed.
-    pub fn from_dir(page_dir: &Path) -> io::Result<Option<Self>> {
+    /// Reads the metadata (not the contents) of `original` and its `.br` and `.gz` copies.
+    /// `Ok(None)` if there is no `original`. Symbolic links are not followed.
+    fn from_files(original: &Path, content_type: &str) -> io::Result<Option<Self>> {
+        let Ok(content_type) = HeaderValue::from_str(content_type) else {
+            return Err(io::Error::other(format!("{content_type:?} is not a content type")));
+        };
+        let with = |suffix: &str| {
+            let mut name = original.as_os_str().to_owned();
+            name.push(suffix);
+            PathBuf::from(name)
+        };
         let mut files = Vec::new();
-        for (name, encoding, tag) in
-            [("index.html.br", Some("br"), "br"), ("index.html.gz", Some("gzip"), "gz"), ("index.html", None, "html")]
+        for (path, encoding, tag) in
+            [(with(".br"), Some("br"), "br"), (with(".gz"), Some("gzip"), "gz"), (original.to_path_buf(), None, "id")]
         {
-            let path = page_dir.join(name);
             let metadata = match fs::symlink_metadata(&path) {
                 Ok(metadata) if metadata.is_file() => metadata,
                 Ok(_) => continue,
@@ -124,54 +145,66 @@ impl Entry {
                 modified: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(since_epoch.as_secs()),
             });
         }
-        Ok(files.last().is_some_and(|file| file.encoding.is_none()).then_some(Self { files }))
+        Ok(files.last().is_some_and(|file| file.encoding.is_none()).then_some(Self { content_type, files }))
     }
 
-    /// The best file the client accepts: brotli, then gzip, then the HTML itself. The HTML
+    /// The best file the client accepts: brotli, then gzip, then the original. The original
     /// is the answer even when the client refuses `identity`.
     fn choose(&self, accept_encoding: &str) -> &File {
         self.files
             .iter()
             .find(|file| negotiate::accepts(accept_encoding, file.encoding.unwrap_or("identity")))
-            .unwrap_or_else(|| self.files.last().expect("an entry always has its HTML"))
+            .unwrap_or_else(|| self.files.last().expect("an entry always has its original"))
     }
 }
 
-/// The exported pages a server knows, by URL path. Built once by [`Index::scan`]; cheap to
-/// clone (clones share one map). [`Index::insert`] adds a page at runtime, for a cache that
-/// writes pages on demand in the same layout.
-#[derive(Clone, Debug, Default)]
-pub struct Index {
-    pages: Arc<RwLock<HashMap<String, Arc<Entry>>>>,
+/// An export directory, read: the URL paths it answers, and the files behind them. Open it
+/// with [`Dir::open`], then [`serve`](Dir::serve) a router with it; [`serve`] is both in one
+/// call that panics at startup if the directory is not usable.
+#[derive(Clone, Debug)]
+pub struct Dir {
+    path: PathBuf,
+    entries: Arc<HashMap<String, Arc<Entry>>>,
 }
 
-impl Index {
-    /// Every exported page under `dir`: each directory holding an `index.html`, keyed by its
-    /// URL path. An empty index if `dir` does not exist. Symbolic links are not followed.
+impl Dir {
+    /// Reads `dir`: every page (a directory holding an `index.html`) and every extra route
+    /// the export listed in its marker file. Symbolic links are not followed.
     ///
-    /// Fails if `dir` exists, is not empty, and has no [`MARKER_FILE`]: it was not written by
-    /// an export, and serving it would serve whatever HTML it holds.
-    pub fn scan(dir: &Path) -> io::Result<Self> {
-        let index = Self::default();
-        let mut entries = match fs::read_dir(dir) {
-            Ok(entries) => entries.peekable(),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(index),
-            Err(error) => return Err(error),
+    /// Fails, naming `dir`, if it does not exist (a configured export that was never run, or a
+    /// wrong path), cannot be read, or was not written by an export: it has no
+    /// `.sorta-next-export` file, and serving it would serve whatever HTML it holds.
+    pub fn open(dir: impl AsRef<Path>) -> io::Result<Self> {
+        let dir = dir.as_ref();
+        let located = |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", dir.display()));
+        let marker = match fs::read_to_string(dir.join(MARKER_FILE)) {
+            Ok(marker) => marker,
+            Err(error) if error.kind() == io::ErrorKind::NotFound && !dir.exists() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!(
+                        "the export directory {0} does not exist. Run `<site> export {0}` first, or leave the export directory unset (SORTA_NEXT_EXPORT_DIR in the example sites) to render every page.",
+                        dir.display()
+                    ),
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(io::Error::other(format!(
+                    "{} is not an export directory: it has no {MARKER_FILE} file. Point it at the directory `<site> export <dir>` wrote.",
+                    dir.display()
+                )));
+            }
+            Err(error) => return Err(located(error)),
         };
-        if entries.peek().is_some() && !dir.join(MARKER_FILE).is_file() {
-            return Err(io::Error::other(format!(
-                "{} is not an export directory: it has no {MARKER_FILE} file. Point it at the directory `<site> export <dir>` wrote.",
-                dir.display()
-            )));
-        }
+        let mut entries = HashMap::new();
         let mut pending = vec![(dir.to_path_buf(), String::from("/"))];
         while let Some((page_dir, path)) = pending.pop() {
-            if let Some(entry) = Entry::from_dir(&page_dir)? {
-                index.insert(&path, entry);
+            if let Some(entry) = Entry::from_files(&page_dir.join("index.html"), HTML).map_err(located)? {
+                entries.insert(path.clone(), Arc::new(entry));
             }
-            for child in fs::read_dir(&page_dir)? {
-                let child = child?;
-                if !child.file_type()?.is_dir() {
+            for child in fs::read_dir(&page_dir).map_err(located)? {
+                let child = child.map_err(located)?;
+                if !child.file_type().map_err(located)?.is_dir() {
                     continue;
                 }
                 let Some(name) = child.file_name().to_str().map(str::to_owned) else { continue };
@@ -181,72 +214,70 @@ impl Index {
                 }
             }
         }
-        Ok(index)
+        for line in marker.lines().skip(1) {
+            let mut fields = line.split('\t');
+            let (Some("file"), Some(path), Some(content_type)) = (fields.next(), fields.next(), fields.next()) else {
+                continue;
+            };
+            let Some(original) = file_path(dir, path) else { continue };
+            if let Some(entry) = Entry::from_files(&original, content_type).map_err(located)? {
+                entries.insert(path.to_owned(), Arc::new(entry));
+            }
+        }
+        Ok(Self { path: dir.to_path_buf(), entries: Arc::new(entries) })
     }
 
-    /// Adds or replaces the page at URL `path`. Returns `false`, and adds nothing, if [`key`]
-    /// rejects the path.
-    pub fn insert(&self, path: &str, entry: Entry) -> bool {
-        let Some(path) = key(path) else { return false };
-        self.pages.write().expect("the index lock is never poisoned").insert(path.to_owned(), Arc::new(entry));
-        true
+    /// The directory this was opened from.
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
-    /// The page exported at URL `path` (no query string), if any.
-    pub fn get(&self, path: &str) -> Option<Arc<Entry>> {
-        self.pages.read().expect("the index lock is never poisoned").get(key(path)?).cloned()
-    }
-
-    /// The exported URL paths, sorted.
+    /// The URL paths it answers, sorted: pages and extra routes.
     pub fn paths(&self) -> Vec<String> {
-        let mut paths: Vec<String> =
-            self.pages.read().expect("the index lock is never poisoned").keys().cloned().collect();
+        let mut paths: Vec<String> = self.entries.keys().cloned().collect();
         paths.sort();
         paths
     }
 
+    /// How many URL paths it answers.
     pub fn len(&self) -> usize {
-        self.pages.read().expect("the index lock is never poisoned").len()
+        self.entries.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.entries.is_empty()
+    }
+
+    /// `router`, with GET and HEAD for every exported path answered from its file, and
+    /// everything else (other methods, paths not exported) sent to `router`. In development,
+    /// do not call it: every page renders.
+    pub fn serve(self, router: Router) -> Router {
+        router.layer(axum::middleware::from_fn_with_state(self, answer))
     }
 }
 
-/// Answers GET and HEAD for every page exported to `dir` from its files, and sends
-/// everything else to `router`: other methods (a page's `post` handler still runs) and
-/// paths that were not exported. In development, do not call it: every page renders.
-///
-/// `dir` is scanned once, now. Panics at startup, naming `dir`, if it does not exist (a
-/// configured export that was never run, or a wrong path), cannot be read, or was not
-/// written by an export (see [`Index::scan`]).
+/// The original file of an extra route `path` under `dir`: `dir/robots.txt` for `/robots.txt`.
+/// `None` for `/` (a page's) and for any path [`key`] rejects.
+pub(crate) fn file_path(dir: &Path, path: &str) -> Option<PathBuf> {
+    (path != "/").then(|| page_dir(dir, path)).flatten()
+}
+
+/// [`Dir::open`] then [`Dir::serve`]: answers GET and HEAD for everything exported to `dir`
+/// from its files, and sends everything else to `router`. Panics at startup, naming `dir`, if
+/// it does not exist, cannot be read, or was not written by an export.
 pub fn serve(router: Router, dir: impl AsRef<Path>) -> Router {
-    let dir = dir.as_ref();
-    if !dir.exists() {
-        panic!(
-            "sorta_next::exported::serve: the export directory {} does not exist. Run `<site> export {}` first, or leave the export directory unset (SORTA_NEXT_EXPORT_DIR in the example sites) to render every page.",
-            dir.display(),
-            dir.display()
-        );
-    }
-    match Index::scan(dir) {
-        Ok(index) => serve_index(router, index),
-        Err(error) => panic!("sorta_next::exported::serve: cannot use {}: {error}", dir.display()),
+    match Dir::open(dir) {
+        Ok(dir) => dir.serve(router),
+        Err(error) => panic!("sorta_next::exported::serve: {error}"),
     }
 }
 
-/// [`serve`] with an index you built or keep adding to.
-pub fn serve_index(router: Router, index: Index) -> Router {
-    router.layer(axum::middleware::from_fn_with_state(index, answer))
-}
-
-async fn answer(State(index): State<Index>, request: Request, next: Next) -> Response {
+async fn answer(State(dir): State<Dir>, request: Request, next: Next) -> Response {
     let method = request.method();
     if !(method == Method::GET || method == Method::HEAD) || request.extensions().get::<Bypass>().is_some() {
         return next.run(request).await;
     }
-    let Some(entry) = index.get(request.uri().path()) else {
+    let Some(entry) = key(request.uri().path()).and_then(|path| dir.entries.get(path)).cloned() else {
         return next.run(request).await;
     };
     let headers = request.headers();
@@ -263,7 +294,7 @@ async fn answer(State(index): State<Index>, request: Request, next: Next) -> Res
         let body = if request.method() == Method::HEAD { Body::empty() } else { Body::from(bytes) };
         let mut response = Response::new(body);
         let headers = response.headers_mut();
-        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+        headers.insert(header::CONTENT_TYPE, entry.content_type.clone());
         headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
         if let Some(encoding) = file.encoding {
             headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static(encoding));

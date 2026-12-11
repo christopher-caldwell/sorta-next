@@ -130,7 +130,7 @@ async fn export_writes_html_brotli_and_gzip_of_the_rendered_page() {
         // gzip records its level in the header: 2 means "maximum compression".
         assert_eq!(fs::read(file_dir.join("index.html.gz")).unwrap()[8], 2);
     }
-    assert!(dir.path().join(exported::MARKER_FILE).is_file());
+    assert!(dir.path().join(".sorta-next-export").is_file());
 }
 
 #[tokio::test]
@@ -146,16 +146,16 @@ async fn export_skips_unmarked_responses_and_reports_sizes() {
     assert!(!dir.path().join("moved").exists());
 
     let about = &report.written[1];
-    assert_eq!(about.html as u64, fs::metadata(dir.path().join("about/index.html")).unwrap().len());
-    assert_eq!(about.br as u64, fs::metadata(dir.path().join("about/index.html.br")).unwrap().len());
-    assert_eq!(about.gz as u64, fs::metadata(dir.path().join("about/index.html.gz")).unwrap().len());
-    assert!(about.br < about.gz && about.gz < about.html);
+    let (br, gz) = (about.br.unwrap(), about.gz.unwrap());
+    assert_eq!(about.bytes as u64, fs::metadata(dir.path().join("about/index.html")).unwrap().len());
+    assert_eq!(br as u64, fs::metadata(dir.path().join("about/index.html.br")).unwrap().len());
+    assert_eq!(gz as u64, fs::metadata(dir.path().join("about/index.html.gz")).unwrap().len());
+    assert!(br < gz && gz < about.bytes);
 
     let printed = report.to_string();
     assert_eq!(printed.lines().count(), PATHS.len(), "{printed}");
     assert!(
-        printed
-            .contains(&format!("/about       exported  html {} B, br {} B, gz {} B", about.html, about.br, about.gz)),
+        printed.contains(&format!("/about       exported  html {} B, br {br} B, gz {gz} B", about.bytes)),
         "{printed}"
     );
     assert!(
@@ -169,7 +169,7 @@ async fn marked_page_that_is_not_200_fails_and_leaves_the_previous_export() {
     let dir = exported_site().await;
     let error = export::export(site(), &["/about", "/gone"], dir.path()).await.unwrap_err();
     assert!(
-        matches!(&error, export::Error::Status { path, status } if path == "/gone" && *status == StatusCode::NOT_FOUND)
+        matches!(&error, export::Error::Status { path, status, file: false } if path == "/gone" && *status == StatusCode::NOT_FOUND)
     );
     assert!(error.to_string().starts_with("/gone is marked .prerender() but answered 404 Not Found."), "{error}");
     assert!(dir.path().join("docs/intro/index.html").is_file(), "nothing deleted");
@@ -186,7 +186,7 @@ async fn stale_pages_are_removed() {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     left.sort();
-    assert_eq!(left, [exported::MARKER_FILE, "about"]);
+    assert_eq!(left, [".sorta-next-export", "about"]);
 }
 
 #[tokio::test]
@@ -380,20 +380,135 @@ fn serving_a_directory_no_export_wrote_panics() {
 }
 
 #[tokio::test]
-async fn index_can_be_extended_at_runtime() {
+async fn an_opened_directory_says_what_it_serves() {
     let dir = exported_site().await;
-    let index = exported::Index::scan(dir.path()).unwrap();
-    assert_eq!(index.paths(), ["/", "/about", "/contact", "/docs/intro"]);
-    let router = exported::serve_index(site(), index.clone());
-    assert!(testing::get(&router, "/dynamic").await.headers.get(header::ETAG).is_none());
+    let opened = exported::Dir::open(dir.path()).unwrap();
+    assert_eq!(opened.paths(), ["/", "/about", "/contact", "/docs/intro"]);
+    assert_eq!((opened.len(), opened.is_empty(), opened.path()), (4, false, dir.path()));
+    let router = opened.serve(site());
+    assert_eq!(testing::get(&router, "/about").await.headers[header::ETAG].to_str().unwrap().chars().next(), Some('"'));
+    assert!(testing::get(&router, "/dynamic").await.headers.get(header::ETAG).is_none(), "not exported");
 
-    // What an on-demand cache would do: write the files in the export layout, then insert.
-    let page_dir = exported::page_dir(dir.path(), "/dynamic").unwrap();
-    fs::create_dir_all(&page_dir).unwrap();
-    fs::write(page_dir.join("index.html"), "cached").unwrap();
-    assert!(index.insert("/dynamic", exported::Entry::from_dir(&page_dir).unwrap().unwrap()));
-    assert!(!index.insert("/../x", exported::Entry::from_dir(&page_dir).unwrap().unwrap()));
-    assert_eq!(testing::get(&router, "/dynamic").await.body, "cached");
+    // The ways a configured directory is wrong are errors to handle, not an empty export.
+    let missing = dir.path().join("nope");
+    let error = exported::Dir::open(&missing).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    assert!(error.to_string().contains("does not exist"), "{error}");
+    let foreign = tempfile::tempdir().unwrap();
+    assert!(exported::Dir::open(foreign.path()).unwrap_err().to_string().contains("not an export directory"));
+    // An empty directory is not an export either: the marker is what says an export wrote it.
+    let empty = exported::Dir::open(foreign.path());
+    assert!(empty.is_err());
+}
+
+// --- extra routes: files ---
+
+fn site_with_files() -> Router {
+    site()
+        .route(
+            "/robots.txt",
+            get(|| async {
+                ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], "User-agent: *\nAllow: /\n".repeat(30))
+            }),
+        )
+        .route(
+            "/.well-known/security.txt",
+            get(|| async { ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], "Contact: a@b.c\n") }),
+        )
+        .route(
+            "/sitemap.xml",
+            get(|| async { ([(header::CONTENT_TYPE, "application/xml")], "<urlset></urlset>".repeat(50)) }),
+        )
+        .route("/moved-file", get(moved))
+}
+
+fn routes() -> export::Routes {
+    export::Routes::new(PATHS).file("/robots.txt").file("/sitemap.xml").file("/.well-known/security.txt")
+}
+
+#[tokio::test]
+async fn files_are_written_with_compressed_copies_where_smaller_and_listed_in_the_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let report = export::export(site_with_files(), routes(), dir.path()).await.unwrap();
+    let robots = report.written.iter().find(|written| written.path == "/robots.txt").unwrap();
+    assert!(robots.file && robots.br.is_some() && robots.gz.is_some());
+    assert!(dir.path().join("robots.txt.br").is_file() && dir.path().join("robots.txt.gz").is_file());
+    let security = report.written.iter().find(|written| written.path == "/.well-known/security.txt").unwrap();
+    assert_eq!((security.br, security.gz), (None, None), "a tiny file is not made bigger");
+    assert!(dir.path().join(".well-known/security.txt").is_file());
+    assert!(!dir.path().join(".well-known/security.txt.br").exists());
+    let printed = report.to_string();
+    assert!(printed.contains("/robots.txt"), "{printed}");
+    assert!(printed.contains("exported  file "), "{printed}");
+    let marker = fs::read_to_string(dir.path().join(".sorta-next-export")).unwrap();
+    assert!(marker.contains("file\t/robots.txt\ttext/plain; charset=utf-8\n"), "{marker}");
+}
+
+#[tokio::test]
+async fn files_are_served_with_the_headers_a_page_file_gets() {
+    let dir = tempfile::tempdir().unwrap();
+    export::export(site_with_files(), routes(), dir.path()).await.unwrap();
+    let router = exported::serve(site_with_files(), dir.path());
+    let expected = "User-agent: *\nAllow: /\n".repeat(30);
+
+    let (status, headers, body) =
+        raw(&router, request(Method::GET, "/robots.txt", &[("accept-encoding", "br, gzip")])).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "text/plain; charset=utf-8");
+    assert_eq!(headers[header::CONTENT_ENCODING], "br");
+    assert_eq!(headers[header::VARY], "accept-encoding");
+    assert_eq!(headers[header::CONTENT_LENGTH], body.len().to_string().as_str());
+    assert!(headers[header::ETAG].to_str().unwrap().starts_with('"'), "strong");
+    assert!(headers.contains_key(header::LAST_MODIFIED));
+    assert!(headers.get(header::CACHE_CONTROL).is_none());
+    assert_eq!(unbrotli(&body), expected);
+
+    let (_, headers, body) = raw(&router, request(Method::GET, "/robots.txt", &[])).await;
+    assert!(headers.get(header::CONTENT_ENCODING).is_none());
+    assert_eq!(std::str::from_utf8(&body).unwrap(), expected);
+
+    // 304, HEAD, and a file in a folder.
+    let tag = headers[header::ETAG].clone();
+    let (status, ..) =
+        raw(&router, request(Method::GET, "/robots.txt", &[("if-none-match", tag.to_str().unwrap())])).await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    let (status, headers, body) = raw(&router, request(Method::HEAD, "/sitemap.xml", &[])).await;
+    assert_eq!(
+        (status, body.len(), headers[header::CONTENT_TYPE].to_str().unwrap()),
+        (StatusCode::OK, 0, "application/xml")
+    );
+    let (_, headers, body) =
+        raw(&router, request(Method::GET, "/.well-known/security.txt", &[("accept-encoding", "br")])).await;
+    assert!(headers.get(header::CONTENT_ENCODING).is_none(), "no smaller copy was written");
+    assert_eq!(&body[..], b"Contact: a@b.c\n");
+
+    // Marked as the pages are, so the compression layer leaves it alone.
+    let layered = exported::serve(site_with_files(), dir.path()).layer(sorta_next::compression());
+    let (_, headers, body) =
+        raw(&layered, request(Method::GET, "/.well-known/security.txt", &[("accept-encoding", "br")])).await;
+    assert!(headers.get(header::CONTENT_ENCODING).is_none());
+    assert_eq!(body.len(), 15);
+}
+
+#[tokio::test]
+async fn a_file_that_is_not_200_or_clashes_with_a_page_fails_and_changes_nothing() {
+    let dir = exported_site().await;
+    let error = export::export(site_with_files(), export::Routes::new(PATHS).file("/moved-file"), dir.path())
+        .await
+        .unwrap_err();
+    assert!(matches!(&error, export::Error::Status { path, file: true, .. } if path == "/moved-file"), "{error}");
+    assert!(error.to_string().contains("exported as a file but answered 308"), "{error}");
+
+    for (file, why) in
+        [("/about", "a page"), ("/docs", "the folder of a page"), ("/", "the root"), ("/../x", "outside")]
+    {
+        let error =
+            export::export(site_with_files(), export::Routes::new(PATHS).file(file), dir.path()).await.unwrap_err();
+        assert!(matches!(error, export::Error::Clash(_) | export::Error::BadPath(_)), "{why}: {error}");
+    }
+    let twice = export::Routes::new(&[]).file("/robots.txt").file("/robots.txt");
+    assert!(matches!(export::export(site_with_files(), twice, dir.path()).await, Err(export::Error::Clash(_))));
+    assert!(dir.path().join("docs/intro/index.html").is_file(), "the previous export is as it was");
 }
 
 // --- compression ---

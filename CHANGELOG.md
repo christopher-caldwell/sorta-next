@@ -21,6 +21,19 @@ Breaking changes are listed in MIGRATING.md, "Upgrading from 0.0.1 to 0.1.0".
 - **Breaking:** `Fetched` and `sorta_next::testing`'s answer are one type, `Fetched` (the body
   is `Bytes`; `.text()` is the body as a `String`). `testing::Rendered` is gone: `get`,
   `post_form` and `send` return `Fetched`, with `extensions` too.
+- Export beyond pages: `export::Routes::new(app::FIXED_PATHS).file("/robots.txt")` writes extra
+  fixed GET routes (`robots.txt`, a sitemap, `security.txt`) to the export directory, and
+  `exported::serve` answers them with the headers a page file gets (content type kept from
+  the response, strong `ETag` per encoding, `Last-Modified`, brotli and gzip copies where
+  they are smaller). `export(router, app::FIXED_PATHS, dir)` still works. The 404 stays rendered
+  per request.
+- `exported::Dir::open(dir)`: the export directory checked and read, as an `io::Result`, with
+  `path()`, `paths()` and `len()` for a startup log line, then `.serve(router)`. A missing or
+  foreign directory is an error, never an empty export.
+- **Breaking:** `exported` exposes `serve`, `Dir` and the `Exported` response extension only:
+  `Index`, `Entry`, `key`, `page_dir`, `serve_index` and `MARKER_FILE` are gone. `export::Report`,
+  `Written`, `Skipped` and `Error` are `#[non_exhaustive]`; `Written { html, br, gz }` is
+  `Written { path, file, bytes, br: Option, gz: Option }`, and `Error::Status` has a `file` field.
 
 ## 0.0.1 (2026-12-11)
 

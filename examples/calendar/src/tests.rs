@@ -135,8 +135,8 @@ async fn internal_links_resolve() {
 async fn content_pages_are_exported_and_served_from_files() {
     assert_eq!(crate::app::FIXED_PATHS, ["/", "/manage", "/privacy", "/sms-terms"]);
     let dir = tempfile::tempdir().unwrap();
-    let report = sorta_next::export::export(crate::site(), crate::app::FIXED_PATHS, dir.path()).await.unwrap();
-    assert_eq!(report.written.len(), 4, "{report}");
+    let report = sorta_next::export::export(crate::site(), crate::export_routes(), dir.path()).await.unwrap();
+    assert_eq!(report.written.len(), 6, "four pages and two files:\n{report}");
     assert!(report.skipped.is_empty(), "{report}");
 
     let router = sorta_next::exported::serve(crate::site(), dir.path());
@@ -146,8 +146,16 @@ async fn content_pages_are_exported_and_served_from_files() {
         assert!(file.headers.contains_key(header::ETAG), "{path} answered from the file");
         assert_eq!(file.text(), get(&crate::router(), path).await.text(), "{path}");
     }
+    // The text routes are answered from files too, with the same bytes and content type.
+    for path in ["/robots.txt", "/sitemap.xml"] {
+        let file = get(&router, path).await;
+        let rendered = get(&crate::router(), path).await;
+        assert_eq!(file.text(), rendered.text(), "{path}");
+        assert_eq!(file.headers[header::CONTENT_TYPE], rendered.headers[header::CONTENT_TYPE], "{path}");
+        assert!(file.headers.contains_key(header::LAST_MODIFIED), "{path} answered from the file");
+        assert!(rendered.headers[header::ETAG].to_str().unwrap().starts_with("W/"), "{path} validated by the layer");
+    }
     // Everything else still goes to the router.
-    assert_eq!(get(&router, "/robots.txt").await.text(), get(&crate::router(), "/robots.txt").await.text());
     assert_eq!(get(&router, "/no-such-page").await.status, StatusCode::NOT_FOUND);
 }
 

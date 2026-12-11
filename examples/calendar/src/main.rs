@@ -49,7 +49,9 @@ fn site() -> axum::Router {
     for file in ["favicon-32.png", "favicon-192.png", "apple-touch-icon.png", "favicon.ico", "og-image.png"] {
         router = router.route_service(&format!("/{file}"), ServeFile::new(format!("{static_dir}/{file}")));
     }
-    router.with_state(AppState {}).layer(sorta_next::compression())
+    // The routes added above are not pages: `validators()` gives them the weak ETag and 304 the
+    // pages get. Outside it, compression.
+    router.with_state(AppState {}).layer(sorta_next::validators()).layer(sorta_next::compression())
 }
 
 /// What `main` serves and the tests call: [`site`], plus the exported pages answered from
@@ -88,11 +90,17 @@ async fn serve() {
     axum::serve(listener, router()).await.unwrap();
 }
 
-/// `calendar export <dir>`: renders every page marked `.prerender()` into `<dir>`. Uses
+/// What `calendar export` writes: every page marked `.prerender()`, and the two text routes,
+/// so they are answered from files too.
+fn export_routes() -> sorta_next::export::Routes {
+    sorta_next::export::Routes::new(app::FIXED_PATHS).file("/robots.txt").file("/sitemap.xml")
+}
+
+/// `calendar export <dir>`: renders [`export_routes`] into `<dir>`. Uses
 /// [`site`], not [`router`], so it works with `SORTA_NEXT_EXPORT_DIR` already set to `<dir>`
 /// before the first export (as in a Dockerfile).
 async fn export(dir: &str) {
-    match sorta_next::export::export(site(), app::FIXED_PATHS, std::path::Path::new(dir)).await {
+    match sorta_next::export::export(site(), export_routes(), std::path::Path::new(dir)).await {
         Ok(report) => print!("{report}"),
         Err(error) => {
             eprintln!("calendar export: {error}");
