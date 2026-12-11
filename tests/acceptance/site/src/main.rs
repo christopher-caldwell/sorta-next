@@ -13,10 +13,11 @@ mod scripts {
 pub struct AppState;
 
 fn router() -> axum::Router {
-    app::router()
+    let state = AppState;
+    app::router(&state)
         .merge(sorta_next::assets::routes(styles::ASSETS))
         .merge(sorta_next::assets::routes(scripts::ASSETS))
-        .with_state(AppState)
+        .with_state(state)
         .layer(sorta_next::compression())
 }
 
@@ -33,7 +34,7 @@ mod tests {
     async fn home_renders_in_the_layout() {
         let page = sorta_next::testing::get(&super::router(), "/").await;
         assert_eq!(page.status, 200);
-        assert!(page.body.contains("<title>Hello</title>"), "{}", page.body);
-        assert!(page.body.contains(r#"<a href="/about">"#), "{}", page.body);
+        assert!(page.text().contains("<title>Hello</title>"), "{}", page.text());
+        assert!(page.text().contains(r#"<a href="/about">"#), "{}", page.text());
     }
 }

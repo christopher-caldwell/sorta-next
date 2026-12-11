@@ -16,17 +16,21 @@
 //!   wraps every page in and below its directory.
 //!   It may also export `pub async fn post` (or `put`, `patch`, `delete`): the same URL's
 //!   handler for that method, wrapped in the same layouts.
-//! - `middleware.rs` exports `pub fn middleware(router: Router<AppState>) -> Router<AppState>`
-//!   and wraps the routes in and below its directory (usually with `route_layer`), inside
-//!   that directory's layout.
+//! - `middleware.rs` exports
+//!   `pub fn middleware(router: Router<AppState>, state: &AppState) -> Router<AppState>` and
+//!   wraps the routes in and below its directory (usually with `route_layer`), inside that
+//!   directory's layout. `state` is for a layer that needs the state itself
+//!   (`from_fn_with_state(state.clone(), ...)`).
 //! - `not_found.rs` (in `src/app` only) exports `pub async fn page(...)`, the fallback, also
 //!   re-exported as `app::not_found`.
 //! - A `[name]` directory is a path parameter; `[...name]` catches the rest of the path.
 //! - A `(name)` directory is a group: it adds nothing to the URL, so pages can share a
 //!   `layout.rs` without sharing a path prefix.
 //!
-//! Besides `router()`, the generated file has `FIXED_PATHS`: the URL of every page with no
-//! path parameter, for `sorta_next::export`.
+//! The generated `router(state: &AppState) -> Router<AppState>` takes the state only to hand
+//! it to `middleware.rs` files; the site still applies it with `.with_state`. Besides it, the
+//! generated file has `FIXED_PATHS`: the URL of every page with no path parameter, for
+//! `sorta_next::export`.
 //!
 //! The crate that includes the routes defines `crate::AppState`.
 //!
@@ -82,7 +86,7 @@ pub fn generate_from(app_dir: &Path) -> String {
     code.push_str(&out.fns);
     writeln!(
         code,
-        "\npub fn router() -> ::axum::Router<crate::AppState> {{\n    ::sorta_next::__private::app({router}())\n}}"
+        "\n/// Every page, with its layouts and middleware. `state` is handed to the `middleware.rs` files; apply it\n/// to the router with `.with_state` as usual.\npub fn router(state: &crate::AppState) -> ::axum::Router<crate::AppState> {{\n    ::sorta_next::__private::app({router}(state))\n}}"
     )
     .unwrap();
     let mut fixed: Vec<&str> = out.pages.iter().map(|(url, _)| url.as_str()).filter(|url| !url.contains('{')).collect();
@@ -310,7 +314,7 @@ fn visit(dir: &Path, segments: &[String], out: &mut Output) -> String {
         let mut next = segments.to_vec();
         next.push(child.file_name().unwrap().to_string_lossy().into_owned());
         let child_fn = visit(&child, &next, out);
-        writeln!(body, "    router = router.merge({child_fn}());").unwrap();
+        writeln!(body, "    router = router.merge({child_fn}(state));").unwrap();
     }
 
     if segments.is_empty()
@@ -330,7 +334,7 @@ fn visit(dir: &Path, segments: &[String], out: &mut Output) -> String {
                 dir.join("middleware.rs").display()
             );
         }
-        writeln!(body, "    router = {module}::middleware(router);").unwrap();
+        writeln!(body, "    router = {module}::middleware(router, state);").unwrap();
         out.routes.push(format!("middleware {url}"));
     }
 
@@ -342,7 +346,10 @@ fn visit(dir: &Path, segments: &[String], out: &mut Output) -> String {
     }
 
     let name = format!("router_{ident}");
-    write!(out.fns, "\n#[allow(non_snake_case)]\nfn {name}() -> ::axum::Router<crate::AppState> {{\n{body}}}\n")
+    write!(
+        out.fns,
+        "\n#[allow(non_snake_case, unused_variables)]\nfn {name}(state: &crate::AppState) -> ::axum::Router<crate::AppState> {{\n{body}}}\n"
+    )
         .unwrap();
     name
 }
@@ -488,13 +495,13 @@ mod tests {
         assert!(lines.contains(&"::sorta_next::with_layout(router, layout_legal::layout)"));
         // The legal layout is applied in the legal router, which the root router merges and
         // then wraps in its own layout: innermost first.
-        let legal_fn = code.split("fn router_legal()").nth(1).unwrap();
+        let legal_fn = code.split("fn router_legal(").nth(1).unwrap();
         let legal_body = legal_fn.split("\n}\n").next().unwrap();
-        assert!(legal_body.contains("router = router.merge(router_legal__terms());"));
+        assert!(legal_body.contains("router = router.merge(router_legal__terms(state));"));
         assert!(legal_body.contains("layout_legal::layout"));
         assert!(!legal_body.contains("layout_root::layout"));
         // A directory without a layout returns its router unwrapped.
-        let terms_fn = code.split("fn router_legal__terms()").nth(1).unwrap();
+        let terms_fn = code.split("fn router_legal__terms(").nth(1).unwrap();
         let terms_body = terms_fn.split("\n}\n").next().unwrap();
         assert!(!terms_body.contains("with_layout"));
         assert!(terms_body.trim_end().ends_with("router"));
@@ -511,13 +518,13 @@ mod tests {
             "admin/users/page.rs",
         ]);
         let code = generate_from(dir.path());
-        let admin_fn = code.split("fn router_admin()").nth(1).unwrap();
+        let admin_fn = code.split("fn router_admin(").nth(1).unwrap();
         let admin_body = admin_fn.split("\n}\n").next().unwrap();
-        let merged = admin_body.find("router = router.merge(router_admin__users());").unwrap();
-        let wrapped = admin_body.find("router = middleware_admin::middleware(router);").unwrap();
+        let merged = admin_body.find("router = router.merge(router_admin__users(state));").unwrap();
+        let wrapped = admin_body.find("router = middleware_admin::middleware(router, state);").unwrap();
         let laid_out = admin_body.find("::sorta_next::with_layout(router, layout_admin::layout)").unwrap();
         assert!(merged < wrapped && wrapped < laid_out, "children, then middleware, then layout:\n{admin_body}");
-        let root_fn = code.split("fn router_root()").nth(1).unwrap().split("\n}\n").next().unwrap();
+        let root_fn = code.split("fn router_root(").nth(1).unwrap().split("\n}\n").next().unwrap();
         assert!(!root_fn.contains("middleware"), "only its own folder");
         assert!(code.contains("//   middleware /admin\n"), "{code}");
     }
@@ -548,8 +555,8 @@ mod tests {
         let routes: Vec<&str> = code.lines().filter(|l| l.starts_with("//   ")).collect();
         assert_eq!(routes, ["//   GET /", "//   GET /about", "//   GET /blog/{slug}"]);
         assert!(!code.contains(r#".route("/blog","#));
-        assert!(code.contains("fn router_blog()"));
-        assert!(code.contains("router = router.merge(router_blog___slug_());"));
+        assert!(code.contains("fn router_blog("));
+        assert!(code.contains("router = router.merge(router_blog___slug_(state));"));
     }
 
     #[test]

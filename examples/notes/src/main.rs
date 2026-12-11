@@ -2,7 +2,10 @@
 //! route that can answer 404, a form that re-shows itself with errors, a guarded page, a
 //! JSON endpoint, and tests for each. `examples/calendar` is the example for a static site.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::AtomicUsize,
+};
 
 use axum::{Json, extract::State, routing::get};
 use serde::Serialize;
@@ -38,6 +41,8 @@ pub struct Note {
 #[derive(Clone)]
 pub struct AppState {
     pub notes: Arc<Mutex<Vec<Note>>>,
+    /// Requests under /admin so far, counted by that folder's `middleware.rs`.
+    pub admin_requests: Arc<AtomicUsize>,
 }
 
 /// A JSON endpoint: plain axum, added in `router()`.
@@ -52,11 +57,12 @@ fn site() -> axum::Router {
         Note { id: 1, title: "First note".into(), body: "Hello there.".into(), tag: Some("intro".into()) },
         Note { id: 2, title: "Second note".into(), body: "Buy milk.".into(), tag: None },
     ];
-    app::router()
+    let state = AppState { notes: Arc::new(Mutex::new(notes)), admin_requests: Arc::default() };
+    app::router(&state)
         .merge(sorta_next::assets::routes(styles::ASSETS))
         .merge(sorta_next::assets::routes(scripts::ASSETS))
         .route("/api/notes", get(api_notes))
-        .with_state(AppState { notes: Arc::new(Mutex::new(notes)) })
+        .with_state(state)
         .layer(sorta_next::compression())
 }
 

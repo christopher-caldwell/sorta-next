@@ -34,6 +34,11 @@ Breaking changes are listed in MIGRATING.md, "Upgrading from 0.0.1 to 0.1.0".
   `Index`, `Entry`, `key`, `page_dir`, `serve_index` and `MARKER_FILE` are gone. `export::Report`,
   `Written`, `Skipped` and `Error` are `#[non_exhaustive]`; `Written { html, br, gz }` is
   `Written { path, file, bytes, br: Option, gz: Option }`, and `Error::Status` has a `file` field.
+- `middleware.rs` can build a layer that needs the state: its function is now
+  `middleware(router, state: &AppState)`, and the generated `app::router(state: &AppState)`
+  hands the state down to it (`from_fn_with_state(state.clone(), ...)`). The site still applies
+  the state with `.with_state`. **Breaking:** both signatures; every `app::router()` call and
+  `middleware.rs` takes the new argument.
 
 ## 0.0.1 (2026-12-11)
 

@@ -76,9 +76,13 @@ async fn admin_middleware_covers_the_folder_and_its_no_store_turns_off_the_valid
     assert_eq!(page.headers["x-robots-tag"], "noindex");
     assert!(!page.headers.contains_key(header::ETAG), "no-store: nothing to revalidate");
 
+    // A layer built from the state counts every request in the folder, the redirect included.
+    assert_eq!(refused.headers["x-admin-request"], "1");
+    assert_eq!(page.headers["x-admin-request"], "2");
+
     // Outside the folder: no such headers, and the validator as usual.
     let home = get(&router, "/").await;
-    assert!(!home.headers.contains_key("x-robots-tag"));
+    assert!(!home.headers.contains_key("x-robots-tag") && !home.headers.contains_key("x-admin-request"));
     assert!(home.headers.contains_key(header::ETAG));
 }
 

@@ -39,7 +39,8 @@ async fn robots() -> ([(header::HeaderName, &'static str); 1], String) {
 /// rendered pages compressed. `export` renders from it.
 fn site() -> axum::Router {
     let static_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/static");
-    let mut router = app::router()
+    let state = AppState {};
+    let mut router = app::router(&state)
         .merge(sorta_next::assets::routes(styles::ASSETS))
         .merge(sorta_next::assets::routes(scripts::ASSETS))
         .route("/robots.txt", get(robots))
@@ -51,7 +52,7 @@ fn site() -> axum::Router {
     }
     // The routes added above are not pages: `validators()` gives them the weak ETag and 304 the
     // pages get. Outside it, compression.
-    router.with_state(AppState {}).layer(sorta_next::validators()).layer(sorta_next::compression())
+    router.with_state(state).layer(sorta_next::validators()).layer(sorta_next::compression())
 }
 
 /// What `main` serves and the tests call: [`site`], plus the exported pages answered from
