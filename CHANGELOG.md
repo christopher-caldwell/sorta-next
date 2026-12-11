@@ -3,7 +3,7 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
-## 0.0.4 (unreleased)
+## 0.0.4 (2026-12-11)
 
 Nothing that compiled on 0.0.3 stops compiling. MIGRATING.md, "Upgrading from 0.0.3 to 0.0.4".
 
