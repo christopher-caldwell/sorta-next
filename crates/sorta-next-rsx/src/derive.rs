@@ -3,63 +3,42 @@ use quote::quote;
 use syn::{DeriveInput, Error, spanned::Spanned};
 
 use crate::{
-    AttributeValueNode, Context, Document, Maud, Nodes, Rsx,
+    Document, Rsx,
     html::{self, generate::Generator},
 };
 
 #[allow(clippy::needless_pass_by_value)]
 pub fn renderable(input: DeriveInput) -> syn::Result<TokenStream> {
-    match (renderable_element(&input), attribute_renderable(&input)) {
-        (Ok(None), Ok(None)) => Err(Error::new(
+    renderable_element(&input)?.ok_or_else(|| {
+        Error::new(
             Span::call_site(),
-            "expected at least one of `maud`, `rsx`, or `attribute` attributes",
-        )),
-        (Ok(element), Ok(attribute)) => Ok(quote! {
-            #element
-            #attribute
-        }),
-        (Ok(_), Err(e)) | (Err(e), Ok(_)) => Err(e),
-        (Err(mut e1), Err(e2)) => {
-            e1.combine(e2);
-            Err(e1)
-        }
-    }
+            "expected an `rsx` attribute: #[rsx(<p>(self.name)</p>)]",
+        )
+    })
 }
 
 fn renderable_element(input: &DeriveInput) -> syn::Result<Option<TokenStream>> {
     let mut attrs = input
         .attrs
         .iter()
-        .filter_map(|attr| {
-            if attr.path().is_ident("maud") {
-                Some((
-                    attr,
-                    html::generate::lazy::<Document<Maud>>
-                        as fn(TokenStream, bool) -> syn::Result<TokenStream>,
-                ))
-            } else if attr.path().is_ident("rsx") {
-                Some((
-                    attr,
-                    html::generate::lazy::<Document<Rsx>>
-                        as fn(TokenStream, bool) -> syn::Result<TokenStream>,
-                ))
-            } else {
-                None
-            }
+        .filter(|attr| attr.path().is_ident("rsx"))
+        .map(|attr| {
+            (
+                attr,
+                html::generate::lazy::<Document<Rsx>>
+                    as fn(TokenStream, bool) -> syn::Result<TokenStream>,
+            )
         })
         .peekable();
 
     let (lazy_fn, tokens) = match (attrs.next(), attrs.peek()) {
         (Some((attr, f)), None) => (f, attr.meta.require_list()?.tokens.clone()),
         (Some((attr, _)), Some(_)) => {
-            let mut error = Error::new(
-                attr.span(),
-                "cannot have multiple `maud` or `rsx` attributes",
-            );
+            let mut error = Error::new(attr.span(), "cannot have multiple `rsx` attributes");
             for (attr, _) in attrs {
                 error.combine(syn::Error::new(
                     attr.span(),
-                    "cannot have multiple `maud` or `rsx` attributes",
+                    "cannot have multiple `rsx` attributes",
                 ));
             }
             return Err(error);
@@ -82,56 +61,5 @@ fn renderable_element(input: &DeriveInput) -> syn::Result<Option<TokenStream>> {
             }
         }
     };
-    Ok(Some(output))
-}
-
-fn attribute_renderable(input: &DeriveInput) -> syn::Result<Option<TokenStream>> {
-    let mut attrs = input
-        .attrs
-        .iter()
-        .filter(|attr| attr.path().is_ident("attribute"))
-        .peekable();
-
-    let tokens = match (attrs.next(), attrs.peek()) {
-        (Some(attr), None) => attr.meta.require_list()?.tokens.clone(),
-        (Some(_), Some(_)) => {
-            let mut error = Error::new(
-                Span::call_site(),
-                "cannot have multiple `attribute` attributes",
-            );
-            for attr in attrs {
-                error.combine(syn::Error::new(
-                    attr.span(),
-                    "cannot have multiple `attribute` attributes",
-                ));
-            }
-            return Err(error);
-        }
-        (None, _) => {
-            return Ok(None);
-        }
-    };
-
-    let lazy = html::generate::lazy::<Nodes<AttributeValueNode>>(tokens, true)?;
-    let name = &input.ident;
-    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
-    let buffer_ident = Generator::buffer_ident();
-    let context_marker = Context::AttributeValue.marker_type();
-    let output = quote! {
-        #[automatically_derived]
-        impl #impl_generics ::sorta_next::__private::hypertext::Renderable<#context_marker> for #name #ty_generics
-            #where_clause {
-            fn render_to(
-                &self,
-                #buffer_ident: &mut ::sorta_next::__private::hypertext::AttributeBuffer,
-            ) {
-                ::sorta_next::__private::hypertext::Renderable::render_to(
-                    &#lazy,
-                    #buffer_ident,
-                );
-            }
-        }
-    };
-
     Ok(Some(output))
 }

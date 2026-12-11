@@ -36,20 +36,6 @@ pub fn lazy<T: Parse + Generate>(tokens: TokenStream, move_: bool) -> syn::Resul
     })
 }
 
-pub fn literal<T: Parse + Generate>(tokens: TokenStream) -> syn::Result<TokenStream> {
-    let mut g = Generator::new_static(T::CONTEXT);
-
-    g.push(syn::parse2::<T>(tokens)?);
-
-    let literal = g.finish().to_token_stream();
-
-    let marker_ident = T::CONTEXT.marker_type();
-
-    Ok(quote! {
-        ::sorta_next::__private::hypertext::Raw::<_, #marker_ident>::dangerously_create(#literal)
-    })
-}
-
 pub struct Generator {
     lazy: bool,
     context: Context,
@@ -65,10 +51,6 @@ impl Generator {
 
     fn new_closure(context: Context) -> Self {
         Self::new_with_brace(context, true, Brace::default())
-    }
-
-    fn new_static(context: Context) -> Self {
-        Self::new_with_brace(context, false, Brace::default())
     }
 
     const fn new_with_brace(context: Context, lazy: bool, brace_token: Brace) -> Self {

@@ -7,7 +7,7 @@ error[E0277]: `<Greeting>` does not take children
   |             |       required by a bound introduced by this call
   |             write `<Greeting ... />`, or add a `children` prop to `greeting`
   |
-  = help: the trait `children` is not implemented for `Lazy<{closure@$DIR/tests/ui/fail/unexpected_children.rs:9:13: 9:60}>`
+  = help: the trait `children` is not implemented for `sorta_next::__private::hypertext::Lazy<{closure@$DIR/tests/ui/fail/unexpected_children.rs:9:13: 9:60}>`
 help: this trait has no implementations, consider adding one
  --> tests/ui/fail/unexpected_children.rs:3:1
   |

@@ -15,12 +15,11 @@ use syn::{
     ext::IdentExt,
     parenthesized,
     parse::{Parse, ParseStream},
-    parse_quote_spanned,
     spanned::Spanned,
     token::{Brace, Bracket, Paren},
 };
 
-pub use self::syntaxes::{Maud, Rsx};
+pub use self::syntaxes::Rsx;
 use self::{
     basics::{Literal, UnquotedName},
     component::Component,
@@ -363,33 +362,6 @@ pub struct Attribute {
     kind: AttributeKind,
 }
 
-impl Attribute {
-    fn parse_id(input: ParseStream) -> syn::Result<Self> {
-        let pound_token = input.parse::<Token![#]>()?;
-        Ok(Self {
-            name: parse_quote_spanned!(pound_token.span()=> id),
-            kind: AttributeKind::Value {
-                value: input.call(AttributeValueNode::parse_unquoted)?,
-                toggle: None,
-            },
-        })
-    }
-
-    fn parse_class_list(input: ParseStream) -> syn::Result<Self> {
-        let dot_token = input.fork().parse::<Token![.]>()?;
-        let mut classes = Vec::new();
-
-        while input.peek(Token![.]) {
-            classes.push(input.parse()?);
-        }
-
-        Ok(Self {
-            name: parse_quote_spanned!(dot_token.span()=> class),
-            kind: AttributeKind::ClassList(classes),
-        })
-    }
-}
-
 impl Parse for Attribute {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         Ok(Self {
@@ -459,17 +431,6 @@ impl Generate for Attribute {
             AttributeKind::Empty(None) => {
                 g.push_str(" ");
                 g.push_lits(self.name.lits());
-            }
-            AttributeKind::ClassList(classes) => {
-                g.push_str(" ");
-                g.push_lits(self.name.lits());
-                g.push_str("=\"");
-
-                for (i, class) in classes.iter().enumerate() {
-                    class.generate(g, i);
-                }
-
-                g.push_str("\"");
             }
         }
     }
@@ -660,7 +621,6 @@ pub enum AttributeKind {
     },
     Empty(Option<Toggle>),
     Option(Toggle),
-    ClassList(Vec<Class>),
 }
 
 pub enum AttributeValueNode {
@@ -671,23 +631,6 @@ pub enum AttributeValueNode {
     DisplayExpr(DisplayExpr<Self>),
     DebugExpr(DebugExpr<Self>),
     Ident(Ident),
-}
-
-impl AttributeValueNode {
-    fn parse_unquoted(input: ParseStream) -> syn::Result<Self> {
-        if input.peek(Ident::peek_any) || input.peek(LitInt) {
-            Ok(Self::Group(Group(Nodes(
-                input
-                    .call(UnquotedName::parse_attr_value)?
-                    .lits()
-                    .into_iter()
-                    .map(|lit| Self::Literal(Literal::Str(lit)))
-                    .collect(),
-            ))))
-        } else {
-            input.parse()
-        }
-    }
 }
 
 impl Node for AttributeValueNode {
@@ -737,65 +680,6 @@ impl Generate for AttributeValueNode {
             Self::DisplayExpr(display_expr) => g.push(display_expr),
             Self::DebugExpr(debug_expr) => g.push(debug_expr),
             Self::Ident(ident) => g.push_expr(Paren::default(), Self::CONTEXT, ident),
-        }
-    }
-}
-
-pub enum Class {
-    Value {
-        value: AttributeValueNode,
-        toggle: Option<Toggle>,
-    },
-    Option(Toggle),
-}
-
-impl Class {
-    fn generate(&self, g: &mut Generator, index: usize) {
-        match self {
-            Self::Value { value, toggle } => {
-                if let Some(toggle) = toggle {
-                    g.push_conditional(toggle.parenthesized(), |g| {
-                        if index > 0 {
-                            g.push_str(" ");
-                        }
-                        g.push(value);
-                    });
-                } else {
-                    if index > 0 {
-                        g.push_str(" ");
-                    }
-                    g.push(value);
-                }
-            }
-            Self::Option(option) => {
-                let option_expr = &option.expr;
-                let value = Ident::new("value", Span::mixed_site());
-
-                g.push_conditional(
-                    quote!(let ::core::option::Option::Some(#value) = (#option_expr)),
-                    |g| {
-                        if index > 0 {
-                            g.push_str(" ");
-                        }
-                        g.push_expr(Paren::default(), Context::AttributeValue, &value);
-                    },
-                );
-            }
-        }
-    }
-}
-
-impl Parse for Class {
-    fn parse(input: ParseStream) -> syn::Result<Self> {
-        input.parse::<Token![.]>()?;
-
-        if input.peek(Bracket) {
-            Ok(Self::Option(input.parse()?))
-        } else {
-            Ok(Self::Value {
-                value: input.call(AttributeValueNode::parse_unquoted)?,
-                toggle: input.call(Toggle::parse_optional)?,
-            })
         }
     }
 }
