@@ -3,8 +3,7 @@
 //! A site wires it as a subcommand in `main.rs`, `<site> export <dir>`:
 //!
 //! ```ignore
-//! let routes = sorta_next::export::Routes::new(app::FIXED_PATHS).file("/robots.txt").file("/sitemap.xml");
-//! match sorta_next::export::export(site(), routes, Path::new(&dir)).await {
+//! match sorta_next::export::export(site(), app::FIXED_PATHS, Path::new(&dir)).await {
 //!     Ok(report) => print!("{report}"),
 //!     Err(error) => { eprintln!("export: {error}"); std::process::exit(1) }
 //! }
@@ -36,8 +35,15 @@ const BROTLI_WINDOW: u32 = 22;
 /// What to export: the URL of every page to visit, and the extra fixed routes to write as files.
 ///
 /// Pages come from `app::FIXED_PATHS`: those marked `.prerender()` are written, the rest
-/// skipped. A file is a route a site adds itself (`robots.txt`, a sitemap, `security.txt`) and
-/// names here on purpose: it is written whatever it is, so it must answer `200` the same for
+/// skipped. `/robots.txt`, `/sitemap.xml` and `/.well-known/security.txt` are visited too,
+/// without being named: each is written as a file if its response is marked
+/// [`Prerender`], which the routes of [`crawl`](crate::crawl) are when they
+/// are the same for every request, and ignored otherwise (including a `404`). A site's own
+/// route there is written the same way, if it marks its response; a handler does with
+/// `(axum::Extension(sorta_next::Prerender), headers, body)`.
+///
+/// A [`file`](Routes::file) is any other route a site names on purpose, or one of those three
+/// whatever it answers: it is written unconditionally, so it must answer `200` the same for
 /// every request, as a prerendered page does.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
@@ -52,8 +58,9 @@ impl Routes {
         Self { pages: pages.iter().map(|path| (*path).to_owned()).collect(), files: Vec::new() }
     }
 
-    /// Also writes the route at `path` (`"/robots.txt"`) as a file, with its content type.
-    /// Repeatable.
+    /// Also writes the route at `path` (`"/feed.xml"`) as a file, with its content type, whether
+    /// or not its response is marked [`Prerender`]. Repeatable. Not needed
+    /// for `robots.txt`, `sitemap.xml` and `security.txt`: see [`Routes`].
     pub fn file(mut self, path: &str) -> Self {
         self.files.push(path.to_owned());
         self
@@ -76,7 +83,8 @@ impl<const N: usize> From<&[&str; N]> for Routes {
 #[derive(Debug, Default)]
 #[non_exhaustive]
 pub struct Report {
-    /// Pages and files written, in the order asked for: pages, then files.
+    /// Pages and files written, in the order asked for: pages, then files, then the
+    /// well-known files found (`robots.txt` and the sitemap).
     pub written: Vec<Written>,
     /// Pages not marked `.prerender()`: they stay rendered per request.
     pub skipped: Vec<Skipped>,
@@ -87,7 +95,7 @@ pub struct Report {
 #[non_exhaustive]
 pub struct Written {
     pub path: String,
-    /// An extra route from [`Routes::file`], not a page.
+    /// A file (a route from [`Routes::file`], or `robots.txt` or a sitemap found), not a page.
     pub file: bool,
     /// The original, uncompressed.
     pub bytes: usize,
@@ -178,7 +186,7 @@ impl fmt::Display for Error {
             ),
             Error::Status { path, status, file: true } => write!(
                 f,
-                "{path} is exported as a file but answered {status}. Only a route that always answers 200 OK can be exported; remove it from Routes::file."
+                "{path} is exported as a file but answered {status}. Only a route that always answers 200 OK can be exported. A sitemap answers 503 when a page it checks fails to render; a route named with Routes::file can be removed from it."
             ),
             Error::BadPath(path) => write!(
                 f,
@@ -250,14 +258,27 @@ pub async fn export(router: Router, routes: impl Into<Routes>, dir: &Path) -> Re
         if response.status != StatusCode::OK {
             return Err(Error::Status { path: path.clone(), status: response.status, file: true });
         }
-        let content_type = response
-            .headers
-            .get(axum::http::header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .filter(|value| !value.contains(['\t', '\n']))
-            .unwrap_or("application/octet-stream")
-            .to_owned();
+        let content_type = content_type(&response);
         outputs.push((path.clone(), target, true, response.body, content_type));
+    }
+    // The well-known files, unnamed: written when the route marks its response `Prerender`. A
+    // route that answers anything else (a `404`, a per-request `security.txt`, a sitemap with
+    // `sitemap_extra`, a site's own unmarked route) is left rendered per request.
+    for path in crate::crawl::WELL_KNOWN {
+        let named = routes.files.iter().chain(&routes.pages).any(|named| named == path);
+        if named {
+            continue;
+        }
+        let target = file_path(dir, path).ok_or_else(|| Error::BadPath((*path).to_owned()))?;
+        let response = render(&router, path).await?;
+        if response.extensions.get::<Prerender>().is_none() {
+            continue;
+        }
+        if response.status != StatusCode::OK {
+            return Err(Error::Status { path: (*path).to_owned(), status: response.status, file: true });
+        }
+        let content_type = content_type(&response);
+        outputs.push(((*path).to_owned(), target, true, response.body, content_type));
     }
     // Two files, or a file and a page's copy, must not write the same path.
     let mut taken = std::collections::HashSet::new();
@@ -302,6 +323,16 @@ pub async fn export(router: Router, routes: impl Into<Routes>, dir: &Path) -> Re
         report.written.push(written);
     }
     Ok(report)
+}
+
+fn content_type(response: &crate::Fetched) -> String {
+    response
+        .headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.contains(['\t', '\n']))
+        .unwrap_or("application/octet-stream")
+        .to_owned()
 }
 
 async fn render(router: &Router, path: &str) -> Result<crate::Fetched, Error> {

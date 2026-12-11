@@ -1,0 +1,263 @@
+//! `sorta_next::crawl`: the three crawler files from site facts, and what `export` does with
+//! them by default.
+
+mod support;
+
+use std::fs;
+
+use axum::{Extension, Router, http::StatusCode, routing::get};
+use sorta_next::{Layout, Markup, Meta, Page, Prerender, crawl::Crawl, export, exported, testing};
+use support::{doc, html, raw};
+
+fn layout(meta: &Meta, children: &Markup) -> Layout {
+    doc(format!("<!DOCTYPE html><title>{}</title>{}", meta.title, html(children)))
+}
+
+async fn home() -> Page {
+    Page::new("Home", raw("home")).prerender()
+}
+async fn about() -> Page {
+    Page::new("About", raw("about")).prerender()
+}
+async fn manage() -> Page {
+    Page::new("Manage", raw("manage")).noindex().prerender()
+}
+async fn header_noindex() -> Page {
+    Page::new("Hidden", raw("hidden")).header("x-robots-tag", "noindex, nofollow")
+}
+async fn missing() -> Page {
+    Page::new("Gone", raw("gone")).status(StatusCode::NOT_FOUND)
+}
+async fn broken() -> Page {
+    Page::new("Broken", raw("broken")).status(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+const PAGES: &[&str] = &["/", "/about", "/gone", "/hidden", "/manage", "/privacy"];
+
+fn pages() -> Router {
+    let router = Router::new()
+        .route("/", get(home))
+        .route("/about", get(about))
+        .route("/gone", get(missing))
+        .route("/hidden", get(header_noindex))
+        .route("/manage", get(manage))
+        .route("/privacy", get(about));
+    sorta_next::__private::with_layout(router, layout)
+}
+
+const ORIGIN: &str = "https://example.com/";
+
+fn crawl() -> Crawl {
+    Crawl::new(ORIGIN).pages(PAGES)
+}
+
+#[tokio::test]
+async fn robots_names_the_sitemap_and_disallows_what_it_is_told() {
+    let router = crawl().disallow("/api/").disallow("/internal/").install(pages());
+    let robots = testing::get(&router, "/robots.txt").await;
+    assert_eq!(robots.status, StatusCode::OK);
+    assert_eq!(robots.headers["content-type"], "text/plain; charset=utf-8");
+    assert_eq!(
+        robots.text(),
+        "User-agent: *\nDisallow: /api/\nDisallow: /internal/\n\nSitemap: https://example.com/sitemap.xml\n"
+    );
+    let open = testing::get(&crawl().install(pages()), "/robots.txt").await.text();
+    assert_eq!(open, "User-agent: *\nDisallow:\n\nSitemap: https://example.com/sitemap.xml\n");
+}
+
+#[tokio::test]
+async fn the_sitemap_lists_indexable_fixed_pages_only() {
+    let router = crawl().exclude(["/privacy"]).install(pages());
+    let sitemap = testing::get(&router, "/sitemap.xml").await;
+    assert_eq!(sitemap.status, StatusCode::OK);
+    assert_eq!(sitemap.headers["content-type"], "application/xml; charset=utf-8");
+    // Not /gone (404), /hidden (x-robots-tag), /manage (noindex), /privacy (excluded).
+    assert_eq!(
+        sitemap.text(),
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n\
+         <url><loc>https://example.com/</loc></url>\n<url><loc>https://example.com/about</loc></url>\n</urlset>\n"
+    );
+}
+
+#[tokio::test]
+async fn a_page_that_fails_makes_the_sitemap_unavailable_not_short() {
+    let router = Router::new().route("/", get(home)).route("/broken", get(broken));
+    let router =
+        Crawl::new(ORIGIN).pages(&["/", "/broken"]).install(sorta_next::__private::with_layout(router, layout));
+    assert_eq!(testing::get(&router, "/sitemap.xml").await.status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn security_txt_exists_only_when_asked_for_and_expires_in_the_future() {
+    assert_eq!(
+        testing::get(&crawl().install(pages()), "/.well-known/security.txt").await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    let router =
+        crawl().security("security@example.com").security_policy("https://example.com/security").install(pages());
+    let txt = testing::get(&router, "/.well-known/security.txt").await;
+    assert_eq!(txt.status, StatusCode::OK);
+    let text = txt.text();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "Contact: mailto:security@example.com");
+    assert!(lines[1].starts_with("Expires: 20") && lines[1].ends_with('Z'), "{text}");
+    assert_eq!(lines[2], "Policy: https://example.com/security");
+    assert_eq!(lines[3], "Canonical: https://example.com/.well-known/security.txt");
+    // A URI is kept as it is.
+    let uri = crawl().security("https://example.com/report").install(pages());
+    assert!(
+        testing::get(&uri, "/.well-known/security.txt")
+            .await
+            .text()
+            .starts_with("Contact: https://example.com/report\n")
+    );
+}
+
+#[tokio::test]
+async fn a_route_of_the_sites_own_wins() {
+    async fn own_robots() -> &'static str {
+        "User-agent: *\nDisallow: /everything\n"
+    }
+    let router = pages().route("/robots.txt", get(own_robots));
+    let router = crawl().security("a@example.com").install(router);
+    assert_eq!(testing::get(&router, "/robots.txt").await.text(), "User-agent: *\nDisallow: /everything\n");
+    // The others are still the framework's, and the site's pages are untouched.
+    assert!(testing::get(&router, "/sitemap.xml").await.text().contains("<urlset"));
+    assert!(testing::get(&router, "/about").await.text().contains("about"));
+    assert_eq!(testing::get(&router, "/nothing").await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn extra_sitemap_entries_are_read_per_request() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let router = Crawl::new(ORIGIN)
+        .pages(&["/", "/about"])
+        .sitemap_extra(move || {
+            let n = counter.fetch_add(1, Ordering::SeqCst);
+            async move { vec![format!("/listings/{n}"), "/about".into(), "no-slash".into(), "/a&b".into()] }
+        })
+        .install(pages());
+    let first = testing::get(&router, "/sitemap.xml").await.text();
+    let second = testing::get(&router, "/sitemap.xml").await.text();
+    assert!(first.contains("<loc>https://example.com/listings/0</loc>"), "{first}");
+    assert!(second.contains("<loc>https://example.com/listings/1</loc>"), "{second}");
+    assert!(!second.contains("listings/0"));
+    assert_eq!(first.matches("/about<").count(), 1, "a listed page is not repeated: {first}");
+    assert!(first.contains("/a&amp;b<") && !first.contains("no-slash"), "{first}");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn head_is_answered_without_a_body() {
+    let router = crawl().install(pages());
+    let request = axum::http::Request::head("/robots.txt").body(axum::body::Body::empty()).unwrap();
+    let head = testing::send(&router, request).await;
+    assert_eq!(head.status, StatusCode::OK);
+    assert!(head.body.is_empty());
+}
+
+/// What the default export wrote under `dir`, sorted.
+fn written(dir: &std::path::Path) -> Vec<String> {
+    let mut names = Vec::new();
+    fn walk(dir: &std::path::Path, base: &std::path::Path, names: &mut Vec<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, base, names);
+            } else {
+                let name = path.strip_prefix(base).unwrap().to_string_lossy().into_owned();
+                if !name.ends_with(".br") && !name.ends_with(".gz") && !name.starts_with('.') {
+                    names.push(name);
+                }
+            }
+        }
+    }
+    walk(dir, dir, &mut names);
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn the_default_export_writes_robots_and_the_sitemap_but_not_security_txt() {
+    let router = crawl().disallow("/api/").security("a@example.com").install(pages());
+    let dir = tempfile::tempdir().unwrap();
+    // Nothing is named but the pages.
+    let report = export::export(router.clone(), PAGES, dir.path()).await.unwrap();
+    let files: Vec<&str> =
+        report.written.iter().filter(|written| written.file).map(|written| written.path.as_str()).collect();
+    assert_eq!(files, ["/robots.txt", "/sitemap.xml"], "{report}");
+    assert_eq!(
+        written(dir.path()),
+        ["about/index.html", "index.html", "manage/index.html", "privacy/index.html", "robots.txt", "sitemap.xml"],
+        "security.txt reads the clock, so it is not written"
+    );
+
+    // Served from the files, with the type the route gave; security.txt still rendered.
+    let served = exported::serve(router, dir.path());
+    let sitemap = testing::get(&served, "/sitemap.xml").await;
+    assert_eq!(sitemap.headers["content-type"], "application/xml; charset=utf-8");
+    assert!(sitemap.headers.contains_key("last-modified"), "answered from the file");
+    assert!(testing::get(&served, "/robots.txt").await.headers.contains_key("last-modified"));
+    let security = testing::get(&served, "/.well-known/security.txt").await;
+    assert_eq!(security.status, StatusCode::OK);
+    assert!(!security.headers.contains_key("last-modified"), "rendered per request");
+}
+
+#[tokio::test]
+async fn a_sitemap_with_extra_entries_is_not_frozen_by_export() {
+    let router = Crawl::new(ORIGIN)
+        .pages(&["/", "/about"])
+        .sitemap_extra(|| async { vec!["/listings/1".to_owned()] })
+        .install(pages());
+    let dir = tempfile::tempdir().unwrap();
+    export::export(router.clone(), ["/", "/about"].as_slice(), dir.path()).await.unwrap();
+    assert_eq!(written(dir.path()), ["about/index.html", "index.html", "robots.txt"]);
+    let served = exported::serve(router, dir.path());
+    let sitemap = testing::get(&served, "/sitemap.xml").await;
+    assert!(sitemap.text().contains("/listings/1"));
+    assert!(!sitemap.headers.contains_key("last-modified"));
+}
+
+#[tokio::test]
+async fn a_failing_page_fails_the_export_instead_of_dropping_the_sitemap() {
+    let router = Router::new().route("/", get(home)).route("/broken", get(broken));
+    let router =
+        Crawl::new(ORIGIN).pages(&["/", "/broken"]).install(sorta_next::__private::with_layout(router, layout));
+    let dir = tempfile::tempdir().unwrap();
+    let error = export::export(router, ["/"].as_slice(), dir.path()).await.unwrap_err();
+    assert!(matches!(error, export::Error::Status { ref path, .. } if path == "/sitemap.xml"), "{error}");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn a_sites_own_route_is_written_when_it_marks_itself_and_named_files_still_work() {
+    async fn own_robots() -> (Extension<Prerender>, &'static str) {
+        (Extension(Prerender), "User-agent: *\nDisallow: /mine\n")
+    }
+    async fn own_sitemap() -> &'static str {
+        "<urlset/>"
+    }
+    let router = pages().route("/robots.txt", get(own_robots)).route("/sitemap.xml", get(own_sitemap));
+    let dir = tempfile::tempdir().unwrap();
+    // Marked: written without being named. Unmarked: left rendered per request ...
+    export::export(router.clone(), PAGES, dir.path()).await.unwrap();
+    assert_eq!(fs::read_to_string(dir.path().join("robots.txt")).unwrap(), "User-agent: *\nDisallow: /mine\n");
+    assert!(!dir.path().join("sitemap.xml").exists());
+    // ... unless named, as in 0.0.2.
+    let routes = export::Routes::new(PAGES).file("/sitemap.xml");
+    export::export(router, routes, dir.path()).await.unwrap();
+    assert_eq!(fs::read_to_string(dir.path().join("sitemap.xml")).unwrap(), "<urlset/>");
+}
+
+#[tokio::test]
+async fn a_site_with_no_crawler_routes_exports_as_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let report = export::export(pages(), PAGES, dir.path()).await.unwrap();
+    assert!(report.written.iter().all(|written| !written.file), "{report}");
+}

@@ -32,7 +32,7 @@
 //! The generated `router(state: &AppState) -> Router<AppState>` takes the state only to hand
 //! it to `middleware.rs` files; the site still applies it with `.with_state`. Besides it, the
 //! generated file has `FIXED_PATHS`: the URL of every page with no path parameter, for
-//! `sorta_next::export`.
+//! `sorta_next::export`, and `crawl(origin)`, a `sorta_next::crawl::Crawl` for those pages.
 //!
 //! The crate that includes the routes defines `crate::AppState`.
 //!
@@ -125,6 +125,11 @@ fn generate_from(app_dir: &Path) -> String {
     writeln!(
         code,
         "\n/// The URL of every page without a `[param]` or `[...rest]` segment: what `<site> export`\n/// visits, sorted. Only those marked `.prerender()` are written.\n#[allow(dead_code)]\npub const FIXED_PATHS: &[&str] = &{fixed:?};"
+    )
+    .unwrap();
+    writeln!(
+        code,
+        "\n/// `robots.txt`, `sitemap.xml` and `security.txt` for this site (`sorta_next::crawl`), with the sitemap's pages set\n/// to `FIXED_PATHS`. Add the site's facts, then `.install(router)`.\n#[allow(dead_code)]\npub fn crawl(origin: &str) -> ::sorta_next::crawl::Crawl {{\n    ::sorta_next::crawl::Crawl::new(origin).pages(FIXED_PATHS)\n}}"
     )
     .unwrap();
     code
@@ -686,6 +691,8 @@ mod tests {
         let code = generate_from(dir.path());
         assert!(code.contains(r#"pub const FIXED_PATHS: &[&str] = &["/", "/about", "/blog", "/privacy"];"#), "{code}");
         assert!(code.contains("#[allow(dead_code)]\npub const FIXED_PATHS"));
+        assert!(code.contains("pub fn crawl(origin: &str) -> ::sorta_next::crawl::Crawl {"), "{code}");
+        assert!(code.contains("Crawl::new(origin).pages(FIXED_PATHS)"), "{code}");
     }
 
     #[test]

@@ -22,8 +22,9 @@ axum = "0.8"
 hypertext = "=0.12.1"
 sorta-next-macros = { version = "=0.0.3", path = "../sorta-next-macros" }
 sorta-next-rsx = { version = "=0.0.3", path = "../sorta-next-rsx" }
-# `sorta_next::exported`: reading exported files and dating them.
-tokio = { version = "1", features = ["fs"] }
+# `sorta_next::exported`: reading exported files and dating them; `sorta_next::crawl`: finding the
+# sitemap's pages once.
+tokio = { version = "1", features = ["fs", "sync"] }
 httpdate = "1"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["compression-br", "compression-gzip"], optional = true }

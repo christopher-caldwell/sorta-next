@@ -14,6 +14,7 @@
 //! - [`Page`], [`Meta`] and [`Layout`]: what a page returns, and what layouts see and return.
 //! - [`prelude`]: `use sorta_next::prelude::*;` at the top of every page and component file.
 //! - [`assets`]: serving the hashed stylesheet and scripts `sorta-next-build` embedded.
+//! - [`crawl`]: `robots.txt`, a sitemap and `security.txt` from a few facts about the site.
 //! - [`compression()`], [`export`] and [`exported`]: compressing rendered pages, writing
 //!   `.prerender()` pages to files at build time, and serving those files.
 //! - [`fetch()`] and `testing`: requests through the router in-process.
@@ -49,6 +50,7 @@ extern crate self as sorta_next;
 pub mod assets;
 #[cfg(feature = "compression")]
 mod compression;
+pub mod crawl;
 #[cfg(feature = "export")]
 pub mod export;
 pub mod exported;
