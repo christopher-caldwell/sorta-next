@@ -1,0 +1,5 @@
+# `just audit` and CI: RustSec advisories for everything in Cargo.lock. Licences, bans and
+# sources are not checked.
+[advisories]
+version = 2
+yanked = "deny"
