@@ -3,6 +3,19 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
+## Unreleased
+
+- `Crawl::mount(router)`: adds `robots.txt`, the sitemap and `security.txt` to a router and
+  nothing else. `install` makes the whole router the result's fallback, so a site that merged
+  its result into a router and then set that router's fallback (a `ServeDir`) lost every page
+  to a `404`; `mount` has no such catch and is the documented way. A route of the site's own
+  at one of the three paths still wins (a `get` route, a file in a `ServeDir` fallback);
+  one added with `route_service` at exactly that path needs `install`. `install` is unchanged.
+- Documented: a layer such as `validators()` covers only what is in the router when `.layer`
+  is called, so a route merged in afterwards (a site's own `robots.txt`) has no `ETag`; what
+  the sitemap reads (`Page::noindex()` and `x-robots-tag` only); the first sitemap request
+  renders every fixed page; keeping an old sitemap address; a test of the sitemap's URL set.
+
 ## 0.0.3 (2026-12-11)
 
 Nothing that compiled on 0.0.2 changes behaviour. MIGRATING.md, "Upgrading from 0.0.2 to

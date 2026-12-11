@@ -663,8 +663,8 @@ and scripts are embedded and need neither.
 
 The framework supplies all three from a few facts about the site. `build.rs` generates
 `app::crawl(origin)`, a `sorta_next::crawl::Crawl` already holding `app::FIXED_PATHS`; add the
-facts and install it around the finished router (state applied, before `validators()` and
-`compression()`):
+facts and `mount` it on the finished router (state applied) before `validators()` and
+`compression()`:
 
 ```rust
 let router = app::router(&state)
@@ -672,38 +672,86 @@ let router = app::router(&state)
     .with_state(state);
 let router = app::crawl("https://example.com")
     .disallow("/api/")                      // robots.txt: a Disallow line, repeatable
-    .exclude(["/manage"])                   // indexable pages the sitemap leaves out
+    .exclude(["/thanks"])                   // indexable pages the sitemap leaves out
     .security("security@example.com")       // security.txt: Contact (an address or a URI)
     .security_policy("https://example.com/security")  // optional Policy line
-    .install(router)
+    .mount(router)
     .layer(sorta_next::validators())
     .layer(sorta_next::compression());
 ```
 
+`mount` adds three routes to the router and nothing else, so the result can be merged into
+a larger router that sets its own fallback afterwards (a `ServeDir`, the 404 page) and every
+page still answers. (`install`, the 0.0.3 method, makes the whole router the result's
+fallback: an outer `fallback_service` replaces it and every page answers `404`. It stays for
+a site that needs a `route_service` of its own at one of the three paths; use `mount`
+otherwise.)
+
 - **`/robots.txt`**: `User-agent: *`, the `disallow` lines, and `Sitemap: <origin>/sitemap.xml`.
-- **`/sitemap.xml`**: every fixed page that answers `200` and is not `.noindex()` (nor sent
-  `x-robots-tag: noindex`), minus `exclude`. The 404 is not a fixed page, so it is never
-  listed. There is no table to keep: a new page is listed, a `.noindex()` page is not. A page
-  that answers a server error makes the sitemap answer `503` rather than silently shorter.
-  Pages with parameters (`/blog/[slug]`, a listing) are added with `sitemap_extra`, read at
-  every request:
+  `text/plain`.
+- **`/sitemap.xml`**: `application/xml`, one `<url><loc>` per line, `origin + path`. It lists
+  every fixed page that answers `200`, minus `exclude`, and leaves out a page that is
+  `.noindex()` or sent `x-robots-tag: noindex`. The 404 is not a fixed page, so it is never
+  listed. There is no table to keep: a new page is listed.
+  - What it reads is `Page::noindex()` and the `x-robots-tag` header, nothing else. A page
+    whose *layout* decides `<meta name="robots" content="noindex">` (from the path, say) is
+    still listed: that page must call `.noindex()`, or be named in `exclude`.
+  - `exclude` is for a page that crawlers may index but the sitemap should not list (a
+    thank-you page robots.txt blocks). A `.noindex()` page needs no `exclude`: a page reached
+    only from an email, such as `/manage`, is left out already.
+  - The first request renders every fixed page once to find out, and remembers the answer.
+    While any of them answers a server error the sitemap answers `503` (and tries again on
+    the next request), rather than being shorter. A page with a database behind it makes the
+    sitemap depend on the database at that first request.
+  - Pages with parameters (`/blog/[slug]`, a listing) are added with `sitemap_extra`, read at
+    every request:
+
+    ```rust
+    .sitemap_extra({
+        let state = state.clone();
+        move || { let state = state.clone(); async move { state.listing_paths().await } }
+    })   // Vec<String> of paths such as "/listings/42"
+    ```
+  - There is no `changefreq` or `priority` (search engines ignore them), and no limit
+    handling: split a sitemap yourself past 50,000 URLs.
+- **`/.well-known/security.txt`** (RFC 9116): only when `security` is called. `Contact`,
+  `Expires` (335 days after the request, to the second, no milliseconds), `Policy` if given,
+  and `Canonical`.
+- **Your own route wins.** A request for one of the three paths goes to the router first, and
+  the framework answers only a `404`. A site that keeps a hand-written `robots.txt` (a group
+  per crawler), a `get` route, or a file in a `ServeDir` fallback keeps it, and the framework
+  supplies whichever of the three the site does not have.
+- **Layer order.** `validators()` (the weak `ETag` and 304) and `compression()` wrap what is
+  in the router when `.layer` is called. Call them after `mount`, and after everything that
+  should be covered is merged in. A route merged in afterwards, including a site's own
+  `robots.txt`, is outside them and has no `ETag`:
 
   ```rust
-  .sitemap_extra({
-      let state = state.clone();
-      move || { let state = state.clone(); async move { state.listing_paths().await } }
-  })   // Vec<String> of paths such as "/listings/42"
+  Router::new().route("/robots.txt", own).layer(validators()).merge(pages) // pages: no ETag
   ```
-- **`/.well-known/security.txt`** (RFC 9116): only when `security` is called. `Expires` is 335
-  days after the request.
-- **Your own route wins.** `install` asks the router first and answers only a `404`, so a site
-  that keeps a hand-written `robots.txt` (many crawler groups), or names its sitemap
-  differently, keeps working: the framework supplies whichever of the three it does not have.
-- Every path in the sitemap is `origin + path`; there is no `changefreq` or `priority`
-  (search engines ignore them). It has no limit handling: split a sitemap yourself past
-  50,000 URLs.
+- **Keeping an old sitemap address** (`/sitemap-index.xml`, `/sitemap-0.xml`): serve the same
+  body there with a route of your own, or redirect it to `/sitemap.xml` (a `301`). Either way
+  check that the CDN has no redirect the other way (`/sitemap.xml` to the old name), which
+  would loop. The framework's `robots.txt` names `/sitemap.xml`; a site whose crawlers know
+  the old name keeps its own `robots.txt`.
+- **A test of the URL set** (the sitemap lists what you decided, and a new page fails until
+  you look at it):
+
+  ```rust
+  #[tokio::test]
+  async fn sitemap_lists_these_pages() {
+      let sitemap = sorta_next::testing::get(&crate::router(), "/sitemap.xml").await.text();
+      let mut urls: Vec<&str> =
+          sitemap.lines().filter_map(|line| line.strip_prefix("<url><loc>")?.strip_suffix("</loc></url>")).collect();
+      urls.sort();
+      assert_eq!(urls, [
+          "https://example.com/", "https://example.com/about", "https://example.com/privacy",
+      ]);
+  }
+  ```
 - `export` writes `robots.txt` and the sitemap with no list of files (see "Static pages and
-  compression"). `security.txt` is not written: see there for why.
+  compression"). `security.txt` is not written: see there for why. In the export report,
+  `written` holds the pages, then `robots.txt` and the sitemap.
 
 ## Scripts
 

@@ -295,17 +295,22 @@ and `cargo update`, and the site is on 0.0.3. What follows is code a site can no
    // after
    let router = app::crawl(ORIGIN)
        .disallow("/api/")
-       .exclude(["/manage"])                    // only pages that are indexable but unwanted
+       .exclude(["/thanks"])                    // only pages that are indexable but unwanted
        .security("security@example.com")
-       .install(router.with_state(state));      // then .layer(validators()), compression()
+       .mount(router.with_state(state));        // then .layer(validators()), compression()
    ```
    Delete the hand-written routes, the handlers, and the table-and-test that tied a sitemap
-   to `FIXED_PATHS` (a `.noindex()` page is left out by itself now). Check the output against
-   the old one; two things differ from a typical hand-written file: no `changefreq` or
-   `priority` (nothing reads them), and `security.txt` has no `Preferred-Languages` line.
+   to `FIXED_PATHS` (a page that calls `.noindex()` is left out by itself, and needs no `exclude`; one whose
+   layout decides `noindex` must call it, or be named in `exclude`). Check the output against
+   the old one; things that differ from a typical hand-written file: no `changefreq` or
+   `priority` (nothing reads them), `security.txt` has no `Preferred-Languages` line and
+   an `Expires` without milliseconds, and the sitemap is `application/xml`, one `<url>` per
+   line. The first sitemap request renders every fixed page once, and answers `503` while
+   one fails. An old sitemap address can stay as a route of its own with the same body, or
+   redirect to `/sitemap.xml` (check the CDN has no redirect the other way).
    Keep a handler where the framework's file is not what the site serves: robots.txt with
    groups per crawler, a sitemap index under a legacy name. Keep it as it is, and add the
-   others: a route of the site's own at one of the three paths wins, and `install` supplies
+   others: a route of the site's own at one of the three paths wins, and `mount` supplies
    the rest.
 3. **Delete the export list.** `export::Routes::new(app::FIXED_PATHS).file("/robots.txt")
    .file("/sitemap.xml")` becomes `export(site(), app::FIXED_PATHS, dir)`. The export visits
@@ -322,3 +327,9 @@ and `cargo update`, and the site is on 0.0.3. What follows is code a site can no
    adds them after the pages. That sitemap is rendered per request and not exported;
    `robots.txt` still is.
 
+## Upgrading from 0.0.3 to the next release
+
+Nothing to change: `Crawl::install` still works as in 0.0.3. A site that merges its result
+into a router and then sets that router's fallback should call `mount` instead (see
+CONVENTIONS, "Sitemaps, robots.txt and security.txt"): with `install` that fallback replaces
+the site's pages.
