@@ -3,7 +3,7 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
-## 0.0.2 (unreleased)
+## 0.0.2 (2026-12-11)
 
 Breaking changes are listed in MIGRATING.md, "Upgrading from 0.0.1 to 0.0.2".
 
