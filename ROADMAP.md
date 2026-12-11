@@ -2,10 +2,13 @@
 
 Known gaps and candidate work after 0.1.0, roughly in order. Nothing here is promised.
 
-- **Validators and compression behind Cloudflare: unverified.** The weak `ETag`s on rendered
-  pages, and brotli at quality 4, have been measured in-process and on macOS only. Cloudflare
-  can rewrite or drop weak validators and recompresses on its own terms; neither has been
-  checked behind it, nor under Linux/glibc memory behaviour.
+- **Rendered pages' validators behind Cloudflare: unknown.** Measured on a proxied site of
+  prerendered pages: hashed assets pass through unchanged (strong `ETag`, origin brotli, `304`
+  at the edge); HTML loses its `ETag` and is recompressed, but `Last-Modified` survives and
+  `If-Modified-Since` gets a `304` from the edge. Not known: whether the weak `ETag` of a page
+  rendered per request survives. Such a page has no `Last-Modified`, so if the tag is stripped
+  too it has no validator behind Cloudflare. No site with rendered pages is behind the proxy
+  yet, so behaviour is unchanged. Compression memory under Linux is also unmeasured.
 - **Configurable generated paths.** Generated code names `::sorta_next` and
   `crate::AppState`. 0.1.0 makes a missing dependency fail with a message and documents the
   rest; renaming either would mean threading options through `generate()`, which no site

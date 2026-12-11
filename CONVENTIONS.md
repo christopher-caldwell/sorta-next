@@ -785,27 +785,38 @@ the handler, which may re-render the form with errors.
 - **After changing a prerendered page**, export again and restart the server: the files are
   what is served, and the index is read only at startup.
 - **Compression:** `.layer(sorta_next::compression())` in `router()` compresses rendered
-  responses with brotli or gzip. The brotli quality is 4. It never re-compresses an exported
-  file or an asset (they carry their own encodings), and skips images, fonts, video, audio,
-  ranges, and anything already encoded, so it is safe as one layer over the whole site, a
-  `ServeDir` of media included (`crates/sorta-next/tests/compression.rs` serves css, mp4,
-  woff2, a range request and a `.gz` file through one). For another quality:
-  `sorta_next::compression_level(q)` (0 to 11). Measured on the calendar example (macOS,
-  a 50-request burst, brotli with tower-http's fixed 4 MiB window):
+  responses with brotli or gzip at tower-http's *fastest* level (brotli quality 0). It never
+  re-compresses an exported file or an asset (they carry their own encodings), and skips
+  images, fonts, video, audio, ranges, and anything already encoded, so it is safe as one
+  layer over the whole site, a `ServeDir` of media included
+  (`crates/sorta-next/tests/compression.rs` serves css, mp4, woff2, a range request and a
+  `.gz` file through one). **The rule: fastest by default; raise it with
+  `sorta_next::compression_level(q)` (0 to 11) only for a site with no CDN in front and
+  memory to spare.** tower-http's own default level is brotli quality 4, not 11.
+
+  Why: the encoder's working memory grows with the quality, and it is allocated per
+  concurrent response. Two measurements:
+
+  | | Fastest (0) | Quality 4 |
+  |---|---|---|
+  | A real site, 10 to 17 KB pages: resident memory after 300 requests at 30 at once | about 24 MiB | about 97 MiB |
+
+  And the calendar example (small pages, macOS, a 50-request burst; brotli with tower-http's
+  fixed 22-bit window), which understates the cost of larger pages:
 
   | Quality | `/` bytes | Peak extra memory, 50 at once |
   |---|---|---|
-  | 0 (tower-http's "fastest") | 4911 | 9 MB |
-  | 4 (default) | 4097 | 16 MB |
+  | 0 (fastest, the default) | 4911 | 9 MB |
+  | 4 | 4097 | 16 MB |
   | 5 | 3785 | 24 MB |
   | 6 | 3769 | 38 MB |
   | 11 | 3417 | 30 MB |
 
-  Quality 4 is about 17% smaller than 0 and takes more than half of the way to 11 for under
-  twice the memory. Qualities 2 and 3 are the worst for memory here (the window is fixed at
-  22 bits by tower-http), so avoid them. Quality 11 is for files compressed once, as
-  export and the assets do. Not measured: Linux, or behind a CDN that recompresses (see
-  below).
+  Quality 4 is about 17% smaller than 0 on those small pages. Qualities 2 and 3 are the
+  worst for memory (the window is fixed at 22 bits), so avoid them. Quality 11 is for files
+  compressed once, as export and the assets do. Behind Cloudflare the origin's quality does
+  not decide what a visitor downloads: it recompresses HTML itself (a page that left the
+  origin as 3,424 bytes of brotli arrived as 4,120). Linux memory was not measured.
 - **Caching headers** are the site's policy, not the framework's: the framework sets
   `cache-control` only on hashed assets (`immutable`). For pages, add one layer, outermost,
   after `exported::serve`, so it covers a page whether it is rendered or answered from a
@@ -819,6 +830,18 @@ the handler, which may re-render the form with errors.
   `if_not_present` keeps the assets' `immutable` and anything a page set itself with
   `.header(...)`. A rendered page has a weak `ETag` and no `Last-Modified`; an exported one
   has a strong `ETag` and `Last-Modified`.
+- **Behind Cloudflare** (measured on a site of all `.prerender()` pages and hashed assets,
+  proxied):
+  - Hashed assets pass through unchanged: the strong `ETag` is kept, the origin's brotli is
+    kept, and `If-None-Match` is answered `304` at the edge.
+  - HTML: Cloudflare strips the `ETag` (the strong per-encoding one on exported pages) and
+    recompresses the body. `Last-Modified` survives, and `If-Modified-Since` gets a `304`
+    from the edge, so exported pages still revalidate.
+  - Not known: whether the weak `ETag` of a page rendered per request survives. Such a page
+    has no `Last-Modified`, so if the tag is stripped too, it has no validator behind
+    Cloudflare. No site with rendered pages has been checked.
+  - With a "cache everything, respect origin headers" rule, pages are cached at the edge by
+    their `s-maxage`; `no-store` answers (an API, the 404) bypass it.
 - **Files besides pages:** `export(site(), routes, dir)` takes `Routes`:
   `Routes::new(app::FIXED_PATHS).file("/robots.txt").file("/sitemap.xml")`. A file route is
   fetched like a page and written as it answers, with its `content-type` recorded, so

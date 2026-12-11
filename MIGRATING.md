@@ -150,7 +150,7 @@ Run every check against the old build and the new server side by side.
 
 ## What will differ, and is fine
 
-- **Dynamic pages are compressed per request**, at brotli quality 4 (`compression_level` picks another), with
+- **Dynamic pages are compressed per request**, at the fastest level (`compression_level` picks another), with
   `transfer-encoding: chunked` and no `content-length`, where the old build served
   precompressed files. Pages marked `.prerender()` and exported are served from
   precompressed files again.
@@ -243,7 +243,7 @@ replace plus `cargo check -p <site>`; the compiler names what is left.
 13. **The validator covers every 200 GET/HEAD answer under `src/app`**, not only a `Page`
     (JSON and file answers get a weak `ETag` now), and no longer a POST's answer. Nothing to
     change unless a test asserted the absence of an `etag`.
-14. **`compression()` is quality 4**, not the fastest. Nothing to change; call
-    `compression_level(0)` to keep the old size/CPU trade. A site that built its own
-    `CompressionLayer` for a `ServeDir` can drop it: one `compression()` over everything is
-    enough.
+14. **`compression()` is unchanged** (the fastest level). New: `compression_level(q)` for
+    another quality, and one `compression()` over everything now handles a `ServeDir` of media,
+    ranges and precompressed files, so a site that built its own `CompressionLayer` with a
+    predicate for them can drop it.
