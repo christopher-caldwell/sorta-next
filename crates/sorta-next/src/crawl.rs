@@ -48,7 +48,7 @@ use axum::{
     handler::Handler as _,
     http::{HeaderValue, Method, StatusCode, header},
     response::Response,
-    routing::MethodRouter,
+    routing::any_service,
 };
 use tower::ServiceExt as _;
 
@@ -191,11 +191,11 @@ impl Crawl {
     #[track_caller]
     pub fn install(self, router: Router) -> Router {
         let shared = Arc::new(Shared { inner: router.clone(), crawl: self, listed: tokio::sync::OnceCell::new() });
-        // Each path gets a method router with only a fallback: a `get` route of the site's own
+        // Each path gets an `any` method router (a fallback, which sets no `Allow` header): a `get` route of the site's own
         // at the same path merges with it (axum does not call that an overlap) and keeps its
         // methods, and this answers whatever is left, after asking the router.
         let mounted = |router: Router, path: &str| {
-            let route = MethodRouter::new().fallback_service(serve.with_state(shared.clone()));
+            let route = any_service(serve.with_state(shared.clone()));
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| router.route(path, route))).unwrap_or_else(|_| {
                 panic!(
                     "Crawl::install: the router already has a route_service or nest_service at {path}, and axum cannot put a second route there. \

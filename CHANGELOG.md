@@ -16,6 +16,7 @@ Nothing that compiled on 0.0.3 stops compiling. MIGRATING.md, "Upgrading from 0.
   three paths can no longer share the path with the framework's route, so `install` panics at
   startup saying to serve it with `get(handler)` or remove it. A site's own `get` route that
   answers `404` now wins instead of the framework's file.
+- `install`'s routes answer with no `allow` header (an empty one appeared on a 200 and a 304 when the route was mounted with `any_service`). The tests compare the full header set of each file in both shapes.
 - Tests mirror the two shapes real sites use `install` in (a `ServeDir` fallback with legacy
   sitemap routes, exported; `any_service` mounts beside the site's own `robots.txt`, merged
   under an outer `ServeDir` fallback).

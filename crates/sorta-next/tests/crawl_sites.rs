@@ -74,6 +74,43 @@ fn calendar_site(static_dir: &std::path::Path) -> Router {
         .layer(sorta_next::compression())
 }
 
+/// Every header of an answer, `name: value`, sorted, so a stray one (an empty `allow`) fails.
+fn headers(answer: &sorta_next::Fetched) -> Vec<String> {
+    let mut all: Vec<String> =
+        answer.headers.iter().map(|(name, value)| format!("{name}: {}", value.to_str().unwrap())).collect();
+    all.sort();
+    all
+}
+
+/// The headers of one of the framework's files, whatever the body: the type, its length and
+/// its weak `ETag`, `vary` from compression, and nothing else (no `allow`).
+fn assert_only_file_headers(path: &str, answer: &sorta_next::Fetched, content_type: &str) {
+    let all = headers(answer);
+    let names: Vec<&str> = all.iter().map(|line| line.split(':').next().unwrap()).collect();
+    assert_eq!(names, ["content-length", "content-type", "etag", "vary"], "{path}: {all:?}");
+    assert!(all.contains(&format!("content-type: {content_type}")), "{path}: {all:?}");
+    assert!(all.iter().any(|line| line.starts_with("etag: W/\"")), "{path}: {all:?}");
+}
+
+/// A GET, a HEAD and (if the body is `stable`) a conditional GET of each file carry no stray
+/// header.
+async fn assert_clean(router: &Router, path: &str, content_type: &str, stable: bool) {
+    let get = testing::get(router, path).await;
+    assert_eq!(get.status, StatusCode::OK, "{path}");
+    assert_only_file_headers(path, &get, content_type);
+    let head = testing::send(router, Request::head(path).body(axum::body::Body::empty()).unwrap()).await;
+    assert_eq!(head.status, StatusCode::OK, "{path}");
+    assert!(!head.headers.contains_key(header::ALLOW), "HEAD {path}: {:?}", head.headers);
+    if !stable {
+        return; // the body changes per request (a date, a database): no 304 to compare
+    }
+    let tag = get.headers[header::ETAG].clone();
+    let conditional = Request::get(path).header(header::IF_NONE_MATCH, tag).body(axum::body::Body::empty()).unwrap();
+    let not_modified = testing::send(router, conditional).await;
+    assert_eq!(not_modified.status, StatusCode::NOT_MODIFIED, "{path}");
+    assert!(!not_modified.headers.contains_key(header::ALLOW), "304 {path}: {:?}", not_modified.headers);
+}
+
 #[tokio::test]
 async fn calendar_shape_renders_exports_and_serves() {
     let files = static_dir();
@@ -88,6 +125,10 @@ async fn calendar_shape_renders_exports_and_serves() {
     assert_eq!(testing::get(&router, "/favicon.ico").await.text(), "icon");
     assert_eq!(testing::get(&router, "/privacy").await.status, StatusCode::OK);
     assert_eq!(testing::get(&router, "/nothing").await.status, StatusCode::NOT_FOUND);
+
+    assert_clean(&router, "/sitemap.xml", "application/xml; charset=utf-8", true).await;
+    assert_clean(&router, "/robots.txt", "text/plain; charset=utf-8", true).await;
+    assert_clean(&router, "/.well-known/security.txt", "text/plain; charset=utf-8", false).await;
 
     // The old address answers with the sitemap itself, never a redirect; the other moves to it.
     let index = testing::get(&router, "/sitemap-index.xml").await;
@@ -152,10 +193,14 @@ async fn rp_shape_survives_an_outer_fallback() {
     assert_eq!(testing::get(&router, "/nothing").await.status, StatusCode::NOT_FOUND);
 
     assert!(testing::get(&router, "/robots.txt").await.text().contains("Googlebot"), "the site's own robots.txt");
+    assert_clean(&router, "/sitemap.xml", "application/xml; charset=utf-8", false).await;
+    assert_clean(&router, "/.well-known/security.txt", "text/plain; charset=utf-8", false).await;
     let first = testing::get(&router, "/sitemap.xml").await;
     let second = testing::get(&router, "/sitemap.xml").await;
-    assert!(first.text().contains("/homes-for-sale/city-0<"), "{}", first.text());
-    assert!(second.text().contains("/homes-for-sale/city-1<"), "read per request");
+    // The extra entry is asked for at every request: each answer names a different city.
+    let city = |sitemap: &str| sitemap.split("city-").nth(1).and_then(|rest| rest.split('<').next().map(str::to_owned));
+    let (first_city, second_city) = (city(&first.text()).unwrap(), city(&second.text()).unwrap());
+    assert_ne!(first_city, second_city, "read per request: {} {}", first.text(), second.text());
     assert!(!first.text().contains("/privacy") && !first.text().contains("/manage"), "{}", first.text());
     assert!(first.headers.contains_key(header::ETAG), "validators cover the mounted routes");
     let security = testing::get(&router, "/.well-known/security.txt").await;
