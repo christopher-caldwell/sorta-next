@@ -7,10 +7,10 @@
 //!     .disallow("/api/")                           // robots.txt: Disallow lines
 //!     .exclude(["/thanks"])                        // indexable pages the sitemap leaves out
 //!     .security("security@example.com")            // security.txt: Contact
-//!     .mount(router);
+//!     .install(router);
 //! ```
 //!
-//! [`Crawl::mount`] adds the three routes to the router it is given, and nothing else, so the
+//! [`Crawl::install`] adds the three routes to the router it is given, and nothing else, so the
 //! result can be merged into a router whose own fallback is set afterwards. A route the site
 //! wrote itself at one of those paths wins: the framework answers only when the router has
 //! none (it answers `404`). So a site that keeps its own `robots.txt`, or names its
@@ -48,7 +48,7 @@ use axum::{
     handler::Handler as _,
     http::{HeaderValue, Method, StatusCode, header},
     response::Response,
-    routing::{MethodRouter, any},
+    routing::MethodRouter,
 };
 use tower::ServiceExt as _;
 
@@ -172,47 +172,38 @@ impl Crawl {
     }
 
     /// Adds the three routes to `router` (state applied, every route and layout of the site in
-    /// it) and returns it: the way to install them. Call it before `validators()` and
-    /// `compression()`, and merge everything else that those layers must cover before
-    /// calling it: a layer wraps only what is in the router when `.layer` is called.
+    /// it) and returns it. Call it before `validators()` and `compression()`, and merge
+    /// everything else that those layers must cover before calling it: a layer wraps only what
+    /// is in the router when `.layer` is called.
     ///
     /// The result is `router` plus three routes and nothing else, so it can be merged into a
     /// larger router whose own fallback (a `ServeDir`, the 404 page) is set afterwards, and
-    /// every page still answers.
+    /// every page still answers. It can also be mounted at a path, as
+    /// `.route("/sitemap.xml", any_service(crawl.install(pages.clone())))`.
     ///
     /// A route of the site's own at one of the three paths wins. A request for one goes to
     /// `router` first (a `get` route there, a file in a `ServeDir` fallback) and the framework
-    /// answers only what `router` answers with `404`. The one thing this does not take: a
-    /// route added with `route_service` or `nest_service` at exactly one of the three paths
-    /// (axum cannot put two there). That panics at startup, naming the path; use
-    /// [`install`](Self::install) for such a site, or serve the file with `get(handler)`.
-    pub fn mount(self, router: Router) -> Router {
+    /// answers only what `router` answers with `404`.
+    ///
+    /// Panics at startup, naming the path and what to do, if `router` already has a
+    /// `route_service` or `nest_service` at exactly one of the three paths: axum cannot put a
+    /// second route there. Serve that file with `get(handler)`, or remove it.
+    #[track_caller]
+    pub fn install(self, router: Router) -> Router {
         let shared = Arc::new(Shared { inner: router.clone(), crawl: self, listed: tokio::sync::OnceCell::new() });
         // Each path gets a method router with only a fallback: a `get` route of the site's own
         // at the same path merges with it (axum does not call that an overlap) and keeps its
         // methods, and this answers whatever is left, after asking the router.
         let mounted = |router: Router, path: &str| {
-            router.route(path, MethodRouter::new().fallback_service(serve.with_state(shared.clone())))
+            let route = MethodRouter::new().fallback_service(serve.with_state(shared.clone()));
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| router.route(path, route))).unwrap_or_else(|_| {
+                panic!(
+                    "Crawl::install: the router already has a route_service or nest_service at {path}, and axum cannot put a second route there. \
+                     Serve that file with `get(handler)` instead, which the framework's route can share the path with and which still wins, or remove it to use the framework's {path}."
+                )
+            })
         };
         [ROBOTS, SITEMAP, SECURITY].into_iter().fold(router, mounted)
-    }
-
-    /// Adds the routes in front of `router` (state applied, every route and layout of the
-    /// site in it, before `validators()` and `compression()`): requests for the three paths
-    /// go to `router` first, and the framework answers only a `404`.
-    ///
-    /// The result's fallback is `router` as a whole, so **a router it is merged into must not
-    /// set a fallback of its own** afterwards: that replaces it, and every page answers
-    /// `404`. Prefer [`mount`](Self::mount), which has no such catch. `install` is for a site
-    /// that needs its own `route_service` or `nest_service` at one of the three paths to win.
-    pub fn install(self, router: Router) -> Router {
-        let shared = Arc::new(Shared { inner: router.clone(), crawl: self, listed: tokio::sync::OnceCell::new() });
-        Router::new()
-            .route(ROBOTS, any(serve))
-            .route(SITEMAP, any(serve))
-            .route(SECURITY, any(serve))
-            .fallback_service(router)
-            .with_state(shared)
     }
 }
 

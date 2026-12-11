@@ -53,7 +53,7 @@ fn crawl() -> Crawl {
 
 #[tokio::test]
 async fn robots_names_the_sitemap_and_disallows_what_it_is_told() {
-    let router = crawl().disallow("/api/").disallow("/internal/").mount(pages());
+    let router = crawl().disallow("/api/").disallow("/internal/").install(pages());
     let robots = testing::get(&router, "/robots.txt").await;
     assert_eq!(robots.status, StatusCode::OK);
     assert_eq!(robots.headers["content-type"], "text/plain; charset=utf-8");
@@ -61,13 +61,13 @@ async fn robots_names_the_sitemap_and_disallows_what_it_is_told() {
         robots.text(),
         "User-agent: *\nDisallow: /api/\nDisallow: /internal/\n\nSitemap: https://example.com/sitemap.xml\n"
     );
-    let open = testing::get(&crawl().mount(pages()), "/robots.txt").await.text();
+    let open = testing::get(&crawl().install(pages()), "/robots.txt").await.text();
     assert_eq!(open, "User-agent: *\nDisallow:\n\nSitemap: https://example.com/sitemap.xml\n");
 }
 
 #[tokio::test]
 async fn the_sitemap_lists_indexable_fixed_pages_only() {
-    let router = crawl().exclude(["/privacy"]).mount(pages());
+    let router = crawl().exclude(["/privacy"]).install(pages());
     let sitemap = testing::get(&router, "/sitemap.xml").await;
     assert_eq!(sitemap.status, StatusCode::OK);
     assert_eq!(sitemap.headers["content-type"], "application/xml; charset=utf-8");
@@ -82,16 +82,20 @@ async fn the_sitemap_lists_indexable_fixed_pages_only() {
 #[tokio::test]
 async fn a_page_that_fails_makes_the_sitemap_unavailable_not_short() {
     let router = Router::new().route("/", get(home)).route("/broken", get(broken));
-    let router = Crawl::new(ORIGIN).pages(&["/", "/broken"]).mount(sorta_next::__private::with_layout(router, layout));
+    let router =
+        Crawl::new(ORIGIN).pages(&["/", "/broken"]).install(sorta_next::__private::with_layout(router, layout));
     assert_eq!(testing::get(&router, "/sitemap.xml").await.status, StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[tokio::test]
 async fn security_txt_exists_only_when_asked_for_and_expires_in_the_future() {
-    assert_eq!(testing::get(&crawl().mount(pages()), "/.well-known/security.txt").await.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        testing::get(&crawl().install(pages()), "/.well-known/security.txt").await.status,
+        StatusCode::NOT_FOUND
+    );
 
     let router =
-        crawl().security("security@example.com").security_policy("https://example.com/security").mount(pages());
+        crawl().security("security@example.com").security_policy("https://example.com/security").install(pages());
     let txt = testing::get(&router, "/.well-known/security.txt").await;
     assert_eq!(txt.status, StatusCode::OK);
     let text = txt.text();
@@ -101,7 +105,7 @@ async fn security_txt_exists_only_when_asked_for_and_expires_in_the_future() {
     assert_eq!(lines[2], "Policy: https://example.com/security");
     assert_eq!(lines[3], "Canonical: https://example.com/.well-known/security.txt");
     // A URI is kept as it is.
-    let uri = crawl().security("https://example.com/report").mount(pages());
+    let uri = crawl().security("https://example.com/report").install(pages());
     assert!(
         testing::get(&uri, "/.well-known/security.txt")
             .await
@@ -116,7 +120,7 @@ async fn a_route_of_the_sites_own_wins() {
         "User-agent: *\nDisallow: /everything\n"
     }
     let router = pages().route("/robots.txt", get(own_robots));
-    let router = crawl().security("a@example.com").mount(router);
+    let router = crawl().security("a@example.com").install(router);
     assert_eq!(testing::get(&router, "/robots.txt").await.text(), "User-agent: *\nDisallow: /everything\n");
     // The others are still the framework's, and the site's pages are untouched.
     assert!(testing::get(&router, "/sitemap.xml").await.text().contains("<urlset"));
@@ -138,7 +142,7 @@ async fn extra_sitemap_entries_are_read_per_request() {
             let n = counter.fetch_add(1, Ordering::SeqCst);
             async move { vec![format!("/listings/{n}"), "/about".into(), "no-slash".into(), "/a&b".into()] }
         })
-        .mount(pages());
+        .install(pages());
     let first = testing::get(&router, "/sitemap.xml").await.text();
     let second = testing::get(&router, "/sitemap.xml").await.text();
     assert!(first.contains("<loc>https://example.com/listings/0</loc>"), "{first}");
@@ -151,7 +155,7 @@ async fn extra_sitemap_entries_are_read_per_request() {
 
 #[tokio::test]
 async fn head_is_answered_without_a_body() {
-    let router = crawl().mount(pages());
+    let router = crawl().install(pages());
     let request = axum::http::Request::head("/robots.txt").body(axum::body::Body::empty()).unwrap();
     let head = testing::send(&router, request).await;
     assert_eq!(head.status, StatusCode::OK);
@@ -181,7 +185,7 @@ fn written(dir: &std::path::Path) -> Vec<String> {
 
 #[tokio::test]
 async fn the_default_export_writes_robots_and_the_sitemap_but_not_security_txt() {
-    let router = crawl().disallow("/api/").security("a@example.com").mount(pages());
+    let router = crawl().disallow("/api/").security("a@example.com").install(pages());
     let dir = tempfile::tempdir().unwrap();
     // Nothing is named but the pages.
     let report = export::export(router.clone(), PAGES, dir.path()).await.unwrap();
@@ -210,7 +214,7 @@ async fn a_sitemap_with_extra_entries_is_not_frozen_by_export() {
     let router = Crawl::new(ORIGIN)
         .pages(&["/", "/about"])
         .sitemap_extra(|| async { vec!["/listings/1".to_owned()] })
-        .mount(pages());
+        .install(pages());
     let dir = tempfile::tempdir().unwrap();
     export::export(router.clone(), ["/", "/about"].as_slice(), dir.path()).await.unwrap();
     assert_eq!(written(dir.path()), ["about/index.html", "index.html", "robots.txt"]);
@@ -223,7 +227,8 @@ async fn a_sitemap_with_extra_entries_is_not_frozen_by_export() {
 #[tokio::test]
 async fn a_failing_page_fails_the_export_instead_of_dropping_the_sitemap() {
     let router = Router::new().route("/", get(home)).route("/broken", get(broken));
-    let router = Crawl::new(ORIGIN).pages(&["/", "/broken"]).mount(sorta_next::__private::with_layout(router, layout));
+    let router =
+        Crawl::new(ORIGIN).pages(&["/", "/broken"]).install(sorta_next::__private::with_layout(router, layout));
     let dir = tempfile::tempdir().unwrap();
     let error = export::export(router, ["/"].as_slice(), dir.path()).await.unwrap_err();
     assert!(matches!(error, export::Error::Status { ref path, .. } if path == "/sitemap.xml"), "{error}");
@@ -258,8 +263,8 @@ async fn a_site_with_no_crawler_routes_exports_as_before() {
 }
 
 #[tokio::test]
-async fn mounted_then_merged_into_a_router_with_a_fallback_pages_still_answer() {
-    let installed = crawl().disallow("/api/").security("a@example.com").mount(pages());
+async fn installed_then_merged_into_a_router_with_a_fallback_pages_still_answer() {
+    let installed = crawl().disallow("/api/").security("a@example.com").install(pages());
     // As a site's serving code does: merge, then set the outer fallback (a ServeDir, say).
     let outer = Router::new().merge(installed).fallback(|| async { "outer fallback" });
     assert_eq!(testing::get(&outer, "/about").await.status, StatusCode::OK);
@@ -271,12 +276,12 @@ async fn mounted_then_merged_into_a_router_with_a_fallback_pages_still_answer() 
 }
 
 #[tokio::test]
-async fn mount_leaves_a_get_route_a_file_fallback_and_other_methods_alone() {
+async fn install_leaves_a_get_route_a_file_fallback_and_other_methods_alone() {
     use tower_http::services::ServeDir;
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("robots.txt"), "from the folder\n").unwrap();
     // The site's robots.txt is a file in a ServeDir that is the router's fallback.
-    let router = crawl().mount(pages().fallback_service(ServeDir::new(dir.path())));
+    let router = crawl().install(pages().fallback_service(ServeDir::new(dir.path())));
     assert_eq!(testing::get(&router, "/robots.txt").await.text(), "from the folder\n");
     assert!(testing::get(&router, "/sitemap.xml").await.text().contains("<urlset"));
 
@@ -285,18 +290,12 @@ async fn mount_leaves_a_get_route_a_file_fallback_and_other_methods_alone() {
     assert_ne!(testing::send(&router, post).await.status, StatusCode::OK);
 }
 
-#[tokio::test]
-async fn install_still_lets_a_route_service_win_but_owns_the_fallback() {
+#[test]
+#[should_panic(expected = "already has a route_service or nest_service at /robots.txt")]
+fn a_route_service_at_a_crawl_path_fails_at_startup_saying_what_to_do() {
     use tower_http::services::ServeFile;
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("robots.txt"), "from the file\n").unwrap();
-    let router = pages().route_service("/robots.txt", ServeFile::new(dir.path().join("robots.txt")));
-    let installed = crawl().install(router);
-    assert_eq!(testing::get(&installed, "/robots.txt").await.text(), "from the file\n");
-    assert!(testing::get(&installed, "/sitemap.xml").await.text().contains("<urlset"));
-    // The catch `mount` does not have: an outer fallback replaces the pages.
-    let outer = Router::new().merge(installed).fallback(|| async { "outer fallback" });
-    assert_eq!(testing::get(&outer, "/about").await.text(), "outer fallback");
+    let router = pages().route_service("/robots.txt", ServeFile::new("robots.txt"));
+    let _ = crawl().install(router);
 }
 
 /// A layer wraps what is in the router when `.layer` is called. A site's own robots.txt has an
@@ -308,7 +307,7 @@ async fn validators_cover_the_files_when_the_layer_comes_last() {
         "User-agent: *\nDisallow: /mine\n"
     }
     let router = pages().route("/robots.txt", get(own_robots));
-    let covered = crawl().mount(router.clone()).layer(sorta_next::validators());
+    let covered = crawl().install(router.clone()).layer(sorta_next::validators());
     for path in ["/robots.txt", "/sitemap.xml"] {
         let answer = testing::get(&covered, path).await;
         assert!(answer.headers["etag"].to_str().unwrap().starts_with("W/"), "{path}: {:?}", answer.headers);
@@ -321,7 +320,7 @@ async fn validators_cover_the_files_when_the_layer_comes_last() {
 
     // The layer first, the site's routes merged in after it: they are outside it.
     let late = Router::new()
-        .route("/sitemap.xml", axum::routing::any_service(crawl().mount(router.clone())))
+        .route("/sitemap.xml", axum::routing::any_service(crawl().install(router.clone())))
         .layer(sorta_next::validators())
         .merge(router);
     assert!(!testing::get(&late, "/robots.txt").await.headers.contains_key("etag"));

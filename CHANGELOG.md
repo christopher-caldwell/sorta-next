@@ -3,18 +3,27 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
-## Unreleased
+## 0.0.4 (unreleased)
 
-- `Crawl::mount(router)`: adds `robots.txt`, the sitemap and `security.txt` to a router and
-  nothing else. `install` makes the whole router the result's fallback, so a site that merged
-  its result into a router and then set that router's fallback (a `ServeDir`) lost every page
-  to a `404`; `mount` has no such catch and is the documented way. A route of the site's own
-  at one of the three paths still wins (a `get` route, a file in a `ServeDir` fallback);
-  one added with `route_service` at exactly that path needs `install`. `install` is unchanged.
+Nothing that compiled on 0.0.3 stops compiling. MIGRATING.md, "Upgrading from 0.0.3 to 0.0.4".
+
+- `Crawl::install(router)` adds `robots.txt`, the sitemap and `security.txt` to the router and
+  returns it, with no fallback of its own. On 0.0.3 the whole router was the result's
+  fallback, so a site that merged the result into a router and then set that router's
+  fallback (a `ServeDir`) lost every page to a `404`. A route of the site's own at one of the
+  three paths still wins (a `get` route, a file in a `ServeDir` fallback).
+  **The one behaviour change:** a `route_service` or `nest_service` at exactly one of the
+  three paths can no longer share the path with the framework's route, so `install` panics at
+  startup saying to serve it with `get(handler)` or remove it. A site's own `get` route that
+  answers `404` now wins instead of the framework's file.
+- Tests mirror the two shapes real sites use `install` in (a `ServeDir` fallback with legacy
+  sitemap routes, exported; `any_service` mounts beside the site's own `robots.txt`, merged
+  under an outer `ServeDir` fallback).
 - Documented: a layer such as `validators()` covers only what is in the router when `.layer`
   is called, so a route merged in afterwards (a site's own `robots.txt`) has no `ETag`; what
   the sitemap reads (`Page::noindex()` and `x-robots-tag` only); the first sitemap request
   renders every fixed page; keeping an old sitemap address; a test of the sitemap's URL set.
+- The four crates are 0.0.4.
 
 ## 0.0.3 (2026-12-11)
 

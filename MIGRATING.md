@@ -297,7 +297,7 @@ and `cargo update`, and the site is on 0.0.3. What follows is code a site can no
        .disallow("/api/")
        .exclude(["/thanks"])                    // only pages that are indexable but unwanted
        .security("security@example.com")
-       .mount(router.with_state(state));        // then .layer(validators()), compression()
+       .install(router.with_state(state));      // then .layer(validators()), compression()
    ```
    Delete the hand-written routes, the handlers, and the table-and-test that tied a sitemap
    to `FIXED_PATHS` (a page that calls `.noindex()` is left out by itself, and needs no `exclude`; one whose
@@ -310,7 +310,7 @@ and `cargo update`, and the site is on 0.0.3. What follows is code a site can no
    redirect to `/sitemap.xml` (check the CDN has no redirect the other way).
    Keep a handler where the framework's file is not what the site serves: robots.txt with
    groups per crawler, a sitemap index under a legacy name. Keep it as it is, and add the
-   others: a route of the site's own at one of the three paths wins, and `mount` supplies
+   others: a route of the site's own at one of the three paths wins, and `install` supplies
    the rest.
 3. **Delete the export list.** `export::Routes::new(app::FIXED_PATHS).file("/robots.txt")
    .file("/sitemap.xml")` becomes `export(site(), app::FIXED_PATHS, dir)`. The export visits
@@ -327,9 +327,31 @@ and `cargo update`, and the site is on 0.0.3. What follows is code a site can no
    adds them after the pages. That sitemap is rendered per request and not exported;
    `robots.txt` still is.
 
-## Upgrading from 0.0.3 to the next release
+## Upgrading from 0.0.3 to 0.0.4
 
-Nothing to change: `Crawl::install` still works as in 0.0.3. A site that merges its result
-into a router and then sets that router's fallback should call `mount` instead (see
-CONVENTIONS, "Sitemaps, robots.txt and security.txt"): with `install` that fallback replaces
-the site's pages.
+Change the versions and `cargo update`. A site that compiled on 0.0.3 compiles on 0.0.4
+unchanged: `Crawl::install` keeps its signature.
+
+- **`install` no longer makes the router its fallback.** On 0.0.3 the result's fallback was
+  the whole router, so merging it into a router and then setting that router's fallback (a
+  `ServeDir`) answered every page `404`. On 0.0.4 `install` adds three routes to the router
+  and returns it, so that order works. A site that worked around the 0.0.3 behaviour can
+  simplify:
+  ```rust
+  // before: the crawl routes mounted one by one, over the pages as they were
+  let crawl = app::crawl(ORIGIN).install(pages.clone());
+  Router::new()
+      .route("/sitemap.xml", any_service(crawl.clone()))
+      .route("/.well-known/security.txt", any_service(crawl))
+      .layer(validators()).merge(pages)
+  // after
+  app::crawl(ORIGIN).install(pages).layer(validators())
+  ```
+  (the old form keeps working). Put `validators()` after `install` and after anything that
+  should be covered, as a layer wraps only what is in the router when it is called.
+- **One behaviour change.** A `route_service` or `nest_service` (a `ServeFile`) at exactly
+  `/robots.txt`, `/sitemap.xml` or `/.well-known/security.txt` used to win over the
+  framework's file on 0.0.3. axum cannot put two routes at one path, so `install` now panics
+  at startup, naming the path and saying what to do: serve that file with `get(handler)`
+  (which still wins), or remove it. A `get` route or a file in a `ServeDir` fallback at those
+  paths wins as before, except that a `get` route that answers `404` itself now wins too.

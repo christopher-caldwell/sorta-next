@@ -19,7 +19,7 @@
 //!   `.prerender()` pages to files at build time, and serving those files.
 //! - [`fetch()`] and `testing`: requests through the router in-process.
 //!
-//! Status: 0.0.3. Every 0.0.x release may break the API.
+//! Status: 0.0.4. Every 0.0.x release may break the API.
 //!
 //! # Features
 //!
