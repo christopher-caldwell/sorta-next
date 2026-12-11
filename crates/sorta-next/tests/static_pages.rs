@@ -278,7 +278,10 @@ async fn served_file_has_every_header_and_etags_differ_per_encoding() {
         let modified = headers[header::LAST_MODIFIED].to_str().unwrap();
         let file_time = fs::metadata(dir.path().join("about/index.html")).unwrap().modified().unwrap();
         let header_time = httpdate::parse_http_date(modified).unwrap();
-        assert!(file_time.duration_since(header_time).unwrap().as_secs() < 2, "{modified}");
+        // The header is whole seconds, and the compressed copies are written just after the
+        // page, so it can fall on either side of the page's own time.
+        let apart = file_time.duration_since(header_time).unwrap_or_else(|e| e.duration());
+        assert!(apart.as_secs() < 2, "{modified}");
     }
     etags.dedup();
     assert_eq!(etags.len(), 3, "{etags:?}");
