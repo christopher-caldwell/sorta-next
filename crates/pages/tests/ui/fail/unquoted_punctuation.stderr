@@ -1,0 +1,5 @@
+error: unexpected token: text with punctuation must be quoted (`"Hello, world."`), and a value is written `(expr)`
+ --> tests/ui/fail/unquoted_punctuation.rs:4:28
+  |
+4 |     let _ = rsx! { <p>Hello, world.</p> }.render();
+  |                            ^

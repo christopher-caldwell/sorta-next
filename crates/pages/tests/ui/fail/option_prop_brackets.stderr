@@ -1,0 +1,5 @@
+error: a component prop does not take `[...]`: to pass an `Option`, write `maybe_href=(value)`; `href=` takes the value inside it
+  --> tests/ui/fail/option_prop_brackets.rs:11:45
+   |
+11 |     let _ = rsx! { <Link label="maybe" href=[url] /> }.render();
+   |                                             ^

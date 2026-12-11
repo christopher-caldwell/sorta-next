@@ -1,0 +1,51 @@
+---
+source: sites/calendar/src/tests.rs
+expression: pretty(&body)
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#1A1A1A">
+<meta name="robots" content="noindex">
+<title>Not found | Craft Code</title>
+<meta name="description" content="This page doesn’t exist.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Craft Code">
+<meta property="og:title" content="Not found | Craft Code">
+<meta property="og:description" content="This page doesn’t exist.">
+<meta property="og:image" content="https://calendar.craftcode.solutions/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/assets/montserrat-latin-wght-normal.l_AIctKy.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/inter-latin-wght-normal.Dx4kXJAl.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/styles.HASH.css">
+</head>
+<body class="bg-background text-text antialiased">
+<div class="mx-auto min-h-screen w-full max-w-[1060px] px-4 pb-16 pt-6 sm:px-6 lg:pt-10">
+<header class="mb-6 lg:mb-8">
+<a href="/" class="inline-block rounded-xs" aria-label="Book a call with Craft Code">
+<img src="/assets/horizontal-cropped.6utIdbA5_BFt9N.webp" srcset="/assets/horizontal-cropped.6utIdbA5_BFt9N.webp 1x, /assets/horizontal-cropped.6utIdbA5_1jdAlt.webp 2x, /assets/horizontal-cropped.6utIdbA5_Z1KROMK.webp 3x" alt="" loading="eager" decoding="async" width="79" height="40" class="logo-lockup [--logo-h:2.25rem] sm:[--logo-h:2.5rem]">
+</a>
+</header>
+<main>
+<div class="rounded-lg border border-text/10 bg-surface px-6 py-16 text-center sm:px-12">
+<h1 class="font-heading text-2xl font-semibold text-white">That page <span class="text-primary">isn’t on tap.</span>
+</h1>
+<p class="mx-auto mt-3 max-w-md text-sm text-text/70">It may have moved, or the link may be wrong.</p>
+<a href="/" class="mt-8 inline-block rounded-full bg-primary px-6 py-3 text-sm font-semibold text-background transition-colors hover:bg-secondary motion-reduce:transition-none">Book a call</a>
+</div>
+</main>
+<footer class="mt-8 flex justify-center gap-6 text-xs text-text/60">
+<a href="/privacy" class="link-quiet">Privacy Policy</a>
+<a href="/sms-terms" class="link-quiet">SMS Terms</a>
+</footer>
+</div>
+</body>
+</html>

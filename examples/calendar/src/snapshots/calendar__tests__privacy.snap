@@ -1,0 +1,80 @@
+---
+source: sites/calendar/src/tests.rs
+expression: pretty(&body)
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#1A1A1A">
+<title>Privacy Policy | Craft Code</title>
+<meta name="description" content="What Craft Code collects when you book a call, and what it does with it.">
+<link rel="canonical" href="https://calendar.craftcode.solutions/privacy">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Craft Code">
+<meta property="og:url" content="https://calendar.craftcode.solutions/privacy">
+<meta property="og:title" content="Privacy Policy | Craft Code">
+<meta property="og:description" content="What Craft Code collects when you book a call, and what it does with it.">
+<meta property="og:image" content="https://calendar.craftcode.solutions/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/assets/montserrat-latin-wght-normal.l_AIctKy.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/inter-latin-wght-normal.Dx4kXJAl.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/styles.HASH.css">
+</head>
+<body class="bg-background text-text antialiased">
+<div class="mx-auto min-h-screen w-full max-w-[1060px] px-4 pb-16 pt-6 sm:px-6 lg:pt-10">
+<header class="mb-6 lg:mb-8">
+<a href="/" class="inline-block rounded-xs" aria-label="Book a call with Craft Code">
+<img src="/assets/horizontal-cropped.6utIdbA5_BFt9N.webp" srcset="/assets/horizontal-cropped.6utIdbA5_BFt9N.webp 1x, /assets/horizontal-cropped.6utIdbA5_1jdAlt.webp 2x, /assets/horizontal-cropped.6utIdbA5_Z1KROMK.webp 3x" alt="" loading="eager" decoding="async" width="79" height="40" class="logo-lockup [--logo-h:2.25rem] sm:[--logo-h:2.5rem]">
+</a>
+</header>
+<main>
+<article class="policy rounded-lg border border-text/10 bg-surface px-6 py-10 text-sm leading-relaxed text-text/80 sm:px-12 sm:py-12">
+<h1 class="font-heading text-2xl font-semibold text-white">Privacy Policy</h1>
+<p class="mt-2 text-text/60">Effective December 4, 2026</p>
+<p>CRAFT CODE LLC (“Craft Code”, “we”) runs the booking pages at calendar.craftcode.solutions. This policy covers what we collect when you book a call here and what we do with it.</p>
+<h2>What we collect</h2>
+<ul>
+<li>The details you enter: your name, email address, time zone, and any notes, plus the call and time you pick.</li>
+<li>The email addresses of any guests you add to the call. We use them only to put those people on the calendar invitation.</li>
+<li>Your mobile number, only if you check the box to get a text reminder.</li>
+<li>Basic request logs, such as IP addresses, which our hosting provider may keep for security and troubleshooting.</li>
+</ul>
+<p>These pages use no cookies, analytics, or ad trackers.</p>
+<h2>How we use it</h2>
+<ul>
+<li>To schedule your call. It goes on our Google Calendar, which sends you an invitation with a Google Meet link.</li>
+<li>To email you a confirmation, a reminder before the call, and links to reschedule or cancel.</li>
+<li>If you opted in, to text you a reminder before the call.</li>
+<li>To prepare for the call and follow up on what we discussed.</li>
+</ul>
+<h2>Who we share it with</h2>
+<p>Only the providers that run this booking service for us: Google (Calendar, Meet, and Gmail), Railway (hosting), and Twilio (text messages). They handle it on our behalf. We don’t sell your information.</p>
+<h2>Text messages</h2>
+<p>
+<strong>No mobile information will be shared with third parties or affiliates for marketing or promotional purposes. The sharing described above excludes text messaging originator opt-in data and consent; this information will not be shared with any third parties.</strong>
+</p>
+<p>If you opt in, you get appointment reminders: 1 message per booking. Message and data rates may apply. Reply STOP to opt out or HELP for help. See the <a href="/sms-terms">SMS Terms</a> for details.</p>
+<h2>How long we keep it</h2>
+<p>We keep booking details for our records. Email <a href="mailto:christopher@craftcode.solutions">christopher@craftcode.solutions</a> to see, correct, or delete what we hold about you, and we will, unless the law requires us to keep it.</p>
+<h2>Changes</h2>
+<p>If this policy changes, the new version will be posted here with a new effective date.</p>
+<h2>Contact</h2>
+<p>CRAFT CODE LLC, <a href="mailto:christopher@craftcode.solutions">christopher@craftcode.solutions</a>
+</p>
+</article>
+</main>
+<footer class="mt-8 flex justify-center gap-6 text-xs text-text/60">
+<a href="/privacy" class="link-quiet">Privacy Policy</a>
+<a href="/sms-terms" class="link-quiet">SMS Terms</a>
+</footer>
+</div>
+</body>
+</html>

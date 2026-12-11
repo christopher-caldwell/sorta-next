@@ -1,0 +1,21 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/option_prop_plain_setter.rs:11:46
+   |
+11 |     let _ = rsx! { <Link label="maybe" href=(url) /> }.render();
+   |                                        ----  ^^^ expected `&str`, found `Option<&str>`
+   |                                        |
+   |                                        arguments to this method are incorrect
+   |
+   = note: expected reference `&str`
+                   found enum `Option<&str>`
+note: method defined here
+  --> tests/ui/fail/option_prop_plain_setter.rs:4:29
+   |
+ 3 | #[component]
+   | ------------
+ 4 | fn link<'a>(label: &'a str, href: Option<&'a str>) -> impl Renderable {
+   |                             ^^^^
+help: consider using `Option::expect` to unwrap the `Option<&str>` value, panicking if the value is an `Option::None`
+   |
+11 |     let _ = rsx! { <Link label="maybe" href=(url.expect("REASON")) /> }.render();
+   |                                                 +++++++++++++++++

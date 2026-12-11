@@ -1,0 +1,5 @@
+error: `<div>` is never closed: add `</div>`
+ --> tests/ui/fail/unclosed_element.rs:4:21
+  |
+4 |     let _ = rsx! { <div><p>"one"</p> }.render();
+  |                     ^^^

@@ -1,0 +1,5 @@
+error: a component prop must be a plain name
+ --> tests/ui/fail/destructured_parameter.rs:4:10
+  |
+4 | fn point((a, b): (u8, u8)) -> impl Renderable {
+  |          ^^^^^^

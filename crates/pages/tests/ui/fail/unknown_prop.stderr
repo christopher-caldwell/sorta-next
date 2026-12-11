@@ -1,0 +1,14 @@
+error[E0599]: no method named `nmae` found for struct `GreetingBuilder<'a, __P0>` in the current scope
+ --> tests/ui/fail/unknown_prop.rs:9:41
+  |
+3 | #[component]
+  | ------------ method `nmae` not found for this struct
+...
+9 |     let _ = rsx! { <Greeting name="Ada" nmae="typo" /> }.render();
+  |                                         ^^^^
+  |
+help: there is a method `name` with a similar name
+  |
+9 -     let _ = rsx! { <Greeting name="Ada" nmae="typo" /> }.render();
+9 +     let _ = rsx! { <Greeting name="Ada" name="typo" /> }.render();
+  |

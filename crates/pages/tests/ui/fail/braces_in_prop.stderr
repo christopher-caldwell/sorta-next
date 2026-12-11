@@ -1,0 +1,5 @@
+error: a component prop takes a literal, a variable or `(expr)`: write `(format!(...))` instead of `{ ... }`
+  --> tests/ui/fail/braces_in_prop.rs:10:31
+   |
+10 |     let _ = rsx! { <Link href={ "/notes/" (id) } /> }.render();
+   |                               ^

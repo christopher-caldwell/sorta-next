@@ -1,0 +1,5 @@
+error: `onclick` is an inline event handler, which a Content-Security-Policy without 'unsafe-inline' blocks: mark the element (`data-...`) and add the listener in a `.js` file under `scripts/`, loaded with `<script type="module" src=(scripts::NAME)></script>`. To emit it anyway, deliberately, write the markup in `Raw::dangerously_create(...)`.
+ --> tests/ui/fail/event_handler_attribute.rs:4:42
+  |
+4 |     let _ = rsx! { <button type="button" onclick="go()">"Go"</button> }.render();
+  |                                          ^^^^^^^

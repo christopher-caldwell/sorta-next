@@ -1,0 +1,5 @@
+error: a prop cannot be `&mut`
+ --> tests/ui/fail/mut_reference_prop.rs:4:19
+  |
+4 | fn counter(count: &mut u32) -> impl Renderable {
+  |                   ^^^^^^^^

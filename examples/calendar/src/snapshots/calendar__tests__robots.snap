@@ -1,0 +1,8 @@
+---
+source: sites/calendar/src/tests.rs
+expression: robots.body
+---
+User-agent: *
+Disallow: /api/
+
+Sitemap: https://calendar.craftcode.solutions/sitemap.xml

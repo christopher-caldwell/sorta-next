@@ -1,0 +1,5 @@
+error: write `#[default(value)]`
+ --> tests/ui/fail/default_name_value.rs:4:16
+  |
+4 | fn badge<'a>(#[default = "note"] kind: &'a str) -> impl Renderable {
+  |                ^^^^^^^^^^^^^^^^

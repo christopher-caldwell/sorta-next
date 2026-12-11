@@ -1,0 +1,5 @@
+error: `</p>` has no matching `<p>` open at this point
+ --> tests/ui/fail/stray_closing_tag.rs:4:38
+  |
+4 |     let _ = rsx! { <div>"one"</div></p> }.render();
+  |                                      ^

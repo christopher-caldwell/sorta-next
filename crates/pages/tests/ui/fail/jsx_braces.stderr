@@ -1,0 +1,5 @@
+error: `{` is not valid here: write a value as `(expr)`, and control flow as `@if`, `@for` or `@match`
+ --> tests/ui/fail/jsx_braces.rs:5:23
+  |
+5 |     let _ = rsx! { <p>{name}</p> }.render();
+  |                       ^

@@ -1,0 +1,5 @@
+error: a component cannot take `self`
+ --> tests/ui/fail/self_parameter.rs:7:13
+  |
+7 |     fn view(&self) -> impl Renderable {
+  |             ^^^^^

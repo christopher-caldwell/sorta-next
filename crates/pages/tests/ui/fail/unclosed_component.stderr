@@ -1,0 +1,5 @@
+error: `<Frame>` is never closed: write `<Frame ... />`, or add `</Frame>`
+ --> tests/ui/fail/unclosed_component.rs:9:21
+  |
+9 |     let _ = rsx! { <Frame><p>"one"</p> }.render();
+  |                     ^^^^^

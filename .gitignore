@@ -1,0 +1,4 @@
+/target
+/tools/tailwindcss
+/tools/sha256sums.txt
+.DS_Store

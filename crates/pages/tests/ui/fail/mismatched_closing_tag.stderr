@@ -1,0 +1,5 @@
+error: `<p>` is not closed: found `</div>` where `</p>` was expected
+ --> tests/ui/fail/mismatched_closing_tag.rs:4:26
+  |
+4 |     let _ = rsx! { <div><p>"one"</div> }.render();
+  |                          ^

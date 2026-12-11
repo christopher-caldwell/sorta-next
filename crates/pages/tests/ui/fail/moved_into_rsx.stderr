@@ -1,0 +1,15 @@
+error[E0382]: use of moved value: `lead`
+  --> tests/ui/fail/moved_into_rsx.rs:15:16
+   |
+ 9 |       let lead: Option<String> = Some("Ada".to_owned());
+   |           ---- move occurs because `lead` has type `Option<String>`, which does not implement the `Copy` trait
+10 |       let markup = rsx! {
+   |  __________________-
+11 | |         <main>
+12 | |             <Greeting logged_in=(lead.is_some()) />
+   | |                                  ---- variable moved due to use in closure
+13 | |         </main>
+14 | |     };
+   | |_____- value moved into closure here
+15 |       let name = lead.unwrap_or_default();
+   |                  ^^^^ value used here after move

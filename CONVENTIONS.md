@@ -1,0 +1,944 @@
+# Conventions
+
+A site is an ordinary axum server. Files under `src/app` become routes; everything else
+(`main.rs`, state, forms, JSON endpoints, middleware, static files) is plain axum that you write.
+
+The two example sites are the reference: `sites/notes` (state, a form, a guarded page, a 404
+from a page, JSON, tests) and `sites/calendar` (a styled content site whose pages are all `.prerender()`ed). Copy
+from them.
+
+## Starting a site
+
+Copy `sites/notes`, rename the package in its `Cargo.toml`, and delete what you do not
+need. A site is these files:
+
+```toml
+# Cargo.toml
+[dependencies]
+axum.workspace = true
+tokio.workspace = true
+serde.workspace = true
+pages = { workspace = true, features = ["export"] }   # export: the `export` subcommand
+hypertext.workspace = true        # rsx! expands to paths in this crate
+
+[dev-dependencies]
+pages = { workspace = true, features = ["testing"] }
+insta = "1"
+tempfile = "3"                    # for tests that export
+
+[build-dependencies]
+pages-build.workspace = true
+```
+
+```rust
+// build.rs
+fn main() {
+    pages_build::generate();                   // src/app -> the router
+    pages_build::tailwind("styles/app.css");   // or pages_build::stylesheet(&[...]), see Styles
+    pages_build::scripts("scripts");           // client scripts, see Scripts
+}
+```
+
+```rust
+// src/main.rs
+mod components;
+#[cfg(test)]
+mod tests;
+
+mod app {
+    include!(concat!(env!("OUT_DIR"), "/routes.rs")); // app::router(), app::not_found(), app::FIXED_PATHS
+}
+mod styles {
+    include!(concat!(env!("OUT_DIR"), "/styles.rs")); // styles::HREF, styles::ASSETS
+}
+mod scripts {
+    include!(concat!(env!("OUT_DIR"), "/scripts.rs")); // scripts::<NAME>, scripts::ASSETS
+}
+
+#[derive(Clone)]
+pub struct AppState {} // must exist, even if empty
+
+/// Every route, rendered. `export` renders from this.
+fn site() -> axum::Router {
+    app::router()
+        .merge(pages::assets::routes(styles::ASSETS)) // see Styles
+        .merge(pages::assets::routes(scripts::ASSETS)) // see Scripts
+        .with_state(AppState {})
+        .layer(pages::compression()) // see Static pages and compression
+}
+
+/// What the server answers with, and what tests call: the site, plus exported pages from
+/// files when PAGES_EXPORT_DIR is set (it panics if that directory is missing).
+fn router() -> axum::Router {
+    match std::env::var_os("PAGES_EXPORT_DIR") {
+        Some(dir) => pages::exported::serve(site(), dir),
+        None => site(),
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => serve().await,
+        ["export", dir] => export(dir).await,
+        _ => {
+            eprintln!("usage: <site> | <site> export <dir>");
+            std::process::exit(2);
+        }
+    }
+}
+
+async fn serve() {
+    let address = "127.0.0.1:4020";
+    let listener = tokio::net::TcpListener::bind(address).await.unwrap();
+    axum::serve(listener, router()).await.unwrap();
+}
+
+/// `<site> export <dir>`: writes the `.prerender()` pages to `<dir>`.
+async fn export(dir: &str) {
+    let dir = std::path::Path::new(dir);
+    match pages::export::export(site(), app::FIXED_PATHS, dir).await {
+        Ok(report) => print!("{report}"),
+        Err(error) => {
+            eprintln!("export: {error}");
+            std::process::exit(1);
+        }
+    }
+}
+```
+
+The example sites' `main.rs` are this, plus their own routes. `export` renders from `site()`, not `router()`, so it runs even when `PAGES_EXPORT_DIR` already
+names the directory it is about to create (a Dockerfile that sets the variable first).
+
+Plus `src/app/layout.rs`, `src/app/page.rs` and `src/app/not_found.rs`. Create `src/app`
+before adding `build.rs`: without it the build stops with
+``pages-build: the crate `<site>` has no .../src/app folder``.
+
+## Files
+
+```
+src/main.rs                 yours: state, extra routes, the listener
+scripts/*.js                client scripts, embedded and hashed (see Scripts)
+styles/app.css              the stylesheet (see Styles)
+src/components.rs           components (or src/components/*.rs, declared like any module)
+src/app/layout.rs           wraps every page
+src/app/page.rs             GET /
+src/app/not_found.rs        the 404 page
+src/app/about/page.rs       GET /about
+src/app/blog/[slug]/page.rs GET /blog/{slug}      ([...rest] catches the remaining path)
+src/app/legal/layout.rs     wraps every page under /legal, inside the root layout
+src/app/(policy)/layout.rs  a group: wraps the pages inside it, adds nothing to the URL
+src/app/(policy)/privacy/page.rs   GET /privacy
+src/app/admin/middleware.rs layers for every route under /admin (see Guards)
+```
+
+`build.rs` regenerates the router whenever `src/app` changes. Do not declare `page.rs`,
+`layout.rs`, `middleware.rs` or `not_found.rs` as modules yourself, and do not import one from another:
+their generated module names are private. Code that two pages share goes in an ordinary
+module (`src/components.rs`, `src/forms.rs`), which they reach as `crate::...`. That includes
+markup: a component used by two pages, or needed outside `src/app` (by a test, a JSON
+endpoint rendering a fragment), belongs in `src/components`, since nothing outside a
+`page.rs` can reach what is defined in it.
+
+A crate that already has a module named `pages` (a host that adopted the framework)
+refers to its own module as `crate::pages`, everywhere: a bare `pages::` is the framework
+crate, which wins only because paths without `crate::` look at external crates first.
+
+`app::FIXED_PATHS` is every page URL with no `[param]` or `[...rest]` segment, sorted:
+`export` visits it, and a sitemap is checked against it (see Sitemaps).
+
+To see the routes a site has, read the comment at the top of the generated file:
+`head -20 target/debug/build/<site>-*/out/routes.rs`.
+
+Every file starts with `use pages::prelude::*;`.
+
+## Pages
+
+`page.rs` and `not_found.rs` export `pub async fn page`. It is an axum handler: take any
+extractors, return a `Page`.
+
+```rust
+use axum::extract::{Path, State};
+use pages::prelude::*;
+
+use crate::{AppState, components::PostCard};
+
+pub async fn page(State(state): State<AppState>, Path(slug): Path<String>) -> Page {
+    let post = state.db.post(&slug).await;
+
+    Page::new(
+        &post.title,                          // the <title>, passed to layouts as meta.title
+        rsx_borrow! {
+            <h1>(post.title)</h1>
+            <PostCard post=(&post) />
+        },
+    )
+    .description("Shown to layouts as meta.description")   // optional
+    .head(rsx! { <script type="module" src=(crate::scripts::POST)></script> })   // optional
+    .with(OgImage("/og/post.png"))                         // optional: typed data for layouts
+    .noindex()                                             // optional, sets meta.noindex
+    .status(axum::http::StatusCode::NOT_FOUND)             // optional
+    .header("x-robots-tag", "noindex")                     // optional, repeatable: see below
+    // .prerender()   only for a page that is the same for every request: see Static pages
+}
+```
+
+A page returns only its own content. It never calls a layout.
+
+### Headers and validators
+
+`.header(name, value)` adds a response header, kept through the layouts; call it once per
+header (a second call with the same name adds a second header). A handler never needs to
+turn a `Page` into a `Response` to add one. The two a dynamic site needs:
+
+```rust
+// A page that reads the session (an account page, saved searches): no cache may keep it.
+Page::new("Saved searches", body).header(header::CACHE_CONTROL, "private, no-store")
+
+// A page that may be shown but not indexed (search results, a filtered listing).
+Page::new("Results", body).header("x-robots-tag", "noindex, nofollow")
+```
+
+A name or value that is not valid in a header panics, like an invalid route: it is a
+mistake in the code. Site-wide policy (security headers, `cache-control` for everything
+else) is a tower layer in `main.rs`, not a call on every page.
+
+**Every page gets a validator.** `app::router()` gives each `Page` it answers with status
+200 a weak `ETag` of the finished HTML (after every layout), and answers a GET or HEAD whose
+`If-None-Match` matches with `304 Not Modified`, the `ETag` and no body (headers such as
+`cache-control` are kept). It is done once, outside every layout, at the one place the
+page is already a single buffer, so a site needs no validator middleware of its own and the
+body is not buffered again. It costs what hashing the page costs (about 4 µs for 17 KB).
+
+- Other statuses (a 404, a 422 form with errors), responses that are not pages, and a page
+  that sets its own `.header(header::ETAG, ...)` are left alone.
+- The tag is weak (`W/"..."`) because the same page goes out under more than one encoding.
+  Exported pages (see Static pages) keep their own strong, per-encoding tags.
+- A page whose own `cache-control` has `no-store` (`.header(header::CACHE_CONTROL,
+  "private, no-store")`, or set by its folder's `middleware.rs`) gets no `ETag` and is never
+  answered 304: nothing may keep it, so there is nothing to revalidate. That is the only
+  opt-out. A `cache-control` added by a layer in `main.rs` is outside `app::router()` and is
+  not seen here.
+
+**Layouts wrap only what files under `src/app` return.** A `Page` returned from a route you
+add yourself in `main.rs` reaches the browser as a bare fragment, with no `<html>`. Anything
+that shows a page belongs in a `page.rs`.
+
+### A page that may not exist, or may redirect
+
+The return type is anything axum accepts. Responses that are not a `Page` (redirects, JSON,
+files) pass through the layouts untouched.
+
+```rust
+// The site's own 404 page (src/app/not_found.rs), with its status:
+pub async fn page(State(state): State<AppState>, Path(id): Path<u32>) -> Page {
+    let Some(note) = state.find(id) else { return crate::app::not_found().await };
+    Page::new(&note.title, rsx_borrow! { <h1>(note.title)</h1> })
+}
+
+// A page or a redirect:
+pub async fn page(...) -> Result<Page, Redirect> {
+    if moved { return Err(Redirect::permanent("/new-url")); }
+    Ok(Page::new(...))
+}
+```
+
+`crate::app::not_found()` is `not_found.rs`'s `page`; if that takes extractors, pass them.
+
+**A route that can answer with the 404 page belongs in `src/app`, even if its normal answer
+is a file.** Return `Response` and convert each answer:
+
+```rust
+// src/app/events/[file]/page.rs: GET /events/{file}, an .ics file or the site's 404 page.
+use axum::{extract::Path, http::header, response::{IntoResponse, Response}};
+use pages::prelude::*;
+
+pub async fn page(Path(file): Path<String>) -> Response {
+    match crate::events::ics(&file) {
+        Some(ics) => ([(header::CONTENT_TYPE, "text/calendar; charset=utf-8")], ics).into_response(),
+        None => crate::app::not_found().await.into_response(),   // wrapped in the layouts
+    }
+}
+```
+
+The same handler as a `.route(...)` in `main.rs` would send the 404 as a bare fragment.
+`pages::testing::get`, `post_form` and `send` panic when that happens, naming the path, so
+a test of the route catches it.
+
+### Forms
+
+A form is a plain HTML `<form method="post">`. To handle it at the page's own URL, export
+`pub async fn post` at the top level of the same `page.rs` (also `put`, `patch`, `delete`). It is an axum handler like
+`page`, and a `Page` it returns is wrapped in the layouts, so it can show the form again
+with errors:
+
+```rust
+// src/app/new/page.rs
+pub async fn page() -> Page {
+    form_page(&NewNote::default(), None)
+}
+
+pub async fn post(State(state): State<AppState>, Form(form): Form<NewNote>) -> Result<Redirect, Page> {
+    if form.title.trim().is_empty() {
+        return Err(form_page(&form, Some("Title is required")).status(StatusCode::UNPROCESSABLE_ENTITY));
+    }
+    let id = state.add(form);
+    Ok(Redirect::to(&format!("/notes/{id}")))   // 303, so a reload does not post again
+}
+
+fn form_page(form: &NewNote, error: Option<&str>) -> Page { ... }
+```
+
+A form that answers only with a redirect or JSON (to a result page, or to a script) can
+instead be a plain route in `main.rs`: `.route("/api/contact", post(contact))`.
+
+### Guards
+
+To restrict pages, write an axum extractor whose rejection is the redirect, and take it as
+a parameter. `sites/notes/src/guards.rs` is the example.
+
+```rust
+pub async fn page(_: Admin, State(state): State<AppState>) -> Page { ... }
+```
+
+A layout cannot guard its pages: it only sees finished HTML. An extractor is always the
+first choice for who may see a page.
+
+**Middleware for one folder.** For what is not a decision about the visitor (a rate limit,
+headers every answer in a section carries, a cookie fix-up), put a `middleware.rs` beside
+the folder's `page.rs` or `layout.rs`. It exports one function, which gets the folder's
+router and returns it with layers added:
+
+```rust
+// src/app/admin/middleware.rs: everything under /admin
+use axum::{Router, middleware::from_fn};
+
+pub fn middleware(router: Router<crate::AppState>) -> Router<crate::AppState> {
+    router.route_layer(from_fn(private))   // any tower layer works the same way
+}
+
+async fn private(request: Request, next: Next) -> Response { ... }
+```
+
+- It covers every route in its folder and below (`page`, `post` and the other methods,
+  pages in subfolders), and nothing else. For one page, the page's own folder is the
+  scope. `sites/notes/src/app/admin/middleware.rs` is the example.
+- Order: a subfolder's middleware runs inside its parent's; each folder's middleware runs
+  inside that folder's layout. So a `Page` the middleware answers with (a 429 page) is laid
+  out like any page, and a `cache-control: no-store` it sets turns off the validator.
+- Use `route_layer`, not `layer`: it applies to the routes only, and at the root it keeps
+  the 404 fallback out.
+- It does not get `AppState`: layers are applied before `with_state`. A layer that needs
+  something built at startup carries it itself, or goes in `main.rs` (after `with_state`,
+  as in "A page as bytes at startup"); a check that needs the state is an extractor.
+- A `middleware.rs` with no `page.rs` in or below its folder fails the build, naming it.
+
+For the whole site (security headers, logging, compression), add tower layers in
+`main.rs` as in any axum app.
+
+`.head(...)` is how a page adds its own scripts, stylesheets or link tags to the document's
+`<head>`. It takes an `rsx!` block or a string of markup, and can be called more than once.
+
+## Layouts
+
+`layout.rs` exports `layout`. It gets the page's `Meta` and the already-rendered inner HTML.
+The root layout writes the whole document.
+
+| `Meta` field | |
+|---|---|
+| `title: String` | From `Page::new` |
+| `description: Option<String>` | From `.description(...)` |
+| `noindex: bool` | From `.noindex()` |
+| `status: StatusCode` | The response's status: `meta.status == StatusCode::NOT_FOUND` on the 404 page. |
+| `path: String` | The request path, such as `/privacy`. For canonical URLs and current-link styling. |
+| `head: String` | Markup from a page's or nested layout's `.head(...)`, empty if none. The root layout must emit it. |
+| `meta.get::<T>() -> Option<&T>` | A value the page gave with `.with(value)`, if any. See below. |
+| `meta.require::<T>() -> &T` | The same, for a value every page under the layout must give: panics if it did not. |
+
+The layouts run as a layer on `app::router()`, including its fallback (the 404 page).
+Routes you add to it afterwards in `main.rs` (`.route`, `.merge`, `.nest_service`) are not
+wrapped.
+
+What the layout layer does to a response: a response that carries a `Page` has its status,
+headers and response extensions kept, its body read into one buffer and replaced by the
+layout's HTML, and its `content-length` dropped (the router sets the new one). Responses
+that are not pages (redirects, JSON, files, a `Response` you built) pass through untouched,
+body and all.
+
+```rust
+use pages::prelude::*;
+
+pub fn layout(meta: &Meta, children: &str) -> String {
+    rsx! {
+        <!DOCTYPE html>
+        <html lang="en">
+            <head>
+                <title>(meta.title)</title>
+                <link rel="canonical" href={ "https://example.com" (meta.path) }>
+                (Raw::dangerously_create(&meta.head))
+            </head>
+            <body><main>(Raw::dangerously_create(children))</main></body>
+        </html>
+    }
+    .render()
+    .into_inner()
+}
+```
+
+A layout cannot take extra props from a page. A nested layout that needs something in
+`<head>` returns a `Layout` instead of a `String`; the markup is appended to `meta.head`
+after the page's own:
+
+```rust
+pub fn layout(meta: &Meta, children: &str) -> Layout {
+    Layout::new(rsx! { <article>(Raw::dangerously_create(children))</article> })
+        .head(rsx! { <link rel="stylesheet" href="/docs.css"> })
+}
+```
+
+To share a wrapper between pages without changing their URLs, put them in a group: a
+directory named in parentheses, such as `(policy)`, with its own `layout.rs`.
+
+### Data for layouts
+
+A layout is a plain function: it sees only `Meta` and the HTML. A page hands it anything
+else through `.with(value)`, stored by type; the layout reads it with `meta.get::<T>()`.
+Use a type of your own for each thing, so values cannot clash; a later `.with` of the same
+type replaces the earlier one. Any `Clone + Send + Sync + 'static` type works.
+
+```rust
+// src/components.rs (or wherever the site keeps shared types)
+#[derive(Clone)]
+pub struct OgImage(pub &'static str);
+
+// src/app/privacy/page.rs
+Page::new("Privacy", rsx! { ... }).with(OgImage("/og/privacy.png"))
+
+// src/app/layout.rs: every page gets the site's image unless it gives its own.
+let image = meta.get::<OgImage>().map_or("/og/default.png", |image| image.0);
+// <meta property="og:image" content={ (crate::origin()) (image) }>
+```
+
+**`get` or `require`.** Use `get` for a value with a sensible site default (the OG image
+above). Use `require` for one the layout cannot do without, such as the stylesheet and
+script tags for the kind of page:
+
+```rust
+// src/app/layout.rs
+let shell = meta.require::<Shell>();   // every page must give `.with(Shell { ... })`
+```
+
+A page that forgets it panics when rendered, with a message naming the type and the
+request path and saying to add `.with(...)`, so any test that fetches the page (a snapshot,
+`get(...)` and a status check) fails at once instead of shipping a page with no CSS.
+Nothing checks it at compile time.
+
+Settings for the whole site that a layout needs (the origin for canonical URLs, say) are
+not per page: keep them in a `static`, set once in `main` before serving, and read them
+from the layout.
+
+```rust
+// main.rs
+static ORIGIN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+pub fn origin() -> &'static str { ORIGIN.get().map_or("http://127.0.0.1:4020", String::as_str) }
+// in main(): ORIGIN.set(std::env::var("ORIGIN").unwrap_or_default()).ok();
+```
+
+## Components
+
+A component is a function marked `#[component]`. The tag is the function name in PascalCase.
+
+```rust
+#[component]
+pub fn card<'a, R: Renderable>(
+    title: &'a str,                    // required
+    href: Option<&'a str>,             // optional: an Option prop may be left off the tag
+    #[default] compact: bool,          // optional: Default::default()
+    #[default("text")] kind: &'a str,  // optional: this value
+    children: &R,                      // what is written between the tags
+) -> impl Renderable {
+    rsx! { <section class="card"><h2>(title)</h2>(children)</section> }
+}
+```
+
+```rust
+use crate::components::Card;                 // a tag is a bare name: import it first
+
+<Card title="Plain" />                       // error: `<Card>` needs children
+<Card title="Plain">"Body"</Card>
+<Card title=(&post.title) href=(&url) compact=true>"Body"</Card>
+```
+
+- An `Option<T>` prop is set with a plain `T`: `href="/x"`, not `href=(Some("/x"))`.
+  To pass an Option through, use the `maybe_` setter: `maybe_href=(post.url.as_deref())`.
+  Neither `href=(option)` nor `href=[option]` (the form an HTML attribute takes) works.
+- Document a prop with `///` on its parameter. rustc refuses doc comments on function
+  parameters, so the macro moves them onto the generated struct's field and the builder's
+  setter, where rustdoc and an editor's hover show them.
+- A component may have any number of props: the macro allows `clippy::too_many_arguments`
+  on its function, since every caller names each prop at the tag.
+- Prop values are a literal (`"x"`, `true`, `3`), a bare variable name, or `(any expression)`.
+  The `{ "/notes/" (id) }` form is for HTML attributes only; for a prop, write
+  `href=(&format!("/notes/{id}"))`.
+- A tag cannot be a path: `<components::Card>` does not work. `use` the component.
+- Markup as a prop: take `header: &H` with `H: Renderable`, pass `header=(rsx! { <b>Hi</b> })`.
+- Borrowed props need a named lifetime: `&'a str`, `&'a Post`. A prop written `&T` with no
+  lifetime is stored by value (that is how `children: &R` works).
+- A missing, misspelled or wrongly typed prop is a compile error at the tag, and so are
+  children given to a component with no `children` prop. The messages name the tag:
+  ``error: `<Card>` is missing the required prop `title` ``.
+- For a prop with a fixed set of values, take an enum, not a string, so a wrong value does
+  not compile: `<Icon name=(IconName::Clock) />`.
+- A component whose element varies (a `<section>` or a `<div>`) has no dynamic tag name in
+  rsx: take an enum and `@match` it, writing the markup once per arm.
+- A component that needs a client script renders its own
+  `<script type="module" src=(crate::scripts::NOTE_FORM)></script>` next to its markup.
+  A browser runs a module once per URL, however many tags name it, so a page with three
+  forms loads the script once. `sites/notes`'s `NoteForm` is the example.
+
+## rsx syntax
+
+HTML tags, with these differences from HTML and JSX:
+
+| Want | Write |
+|---|---|
+| A Rust value (escaped) | `(expr)` |
+| Text | `"Quoted text."` Bare words work only without punctuation: `<h1>Book a call</h1>` |
+| A space between text and a value | Put it in the string: `"Hello " (name)`. Whitespace between nodes is dropped. |
+| A space between two elements | `<a href="/a">"A"</a> " " <a href="/b">"B"</a>`. No whitespace is kept between elements either: a newline between `</button>` and `<a>`, or between a `<label>` and its `<input>`, renders as nothing, where HTML would draw a space. Inside a flex or grid container, or between block elements, it does not matter. Write `" "`, not `&nbsp;` (`Raw::dangerously_create("&nbsp;")` or `"\u{a0}"`): a non-breaking space keeps the two elements on one line, so they no longer wrap on a narrow screen. |
+| An attribute built from parts | `href={ "/book/" (slug) }` |
+| An attribute from a value | `class=(classes)` |
+| An attribute only when true | `required[is_required]`, `hidden[!open]` |
+| An attribute only when `Some` | `title=[maybe_title]` |
+| `data-*`, `aria-*` | As in HTML: `data-kind="x" aria-label="Close"` |
+| Void elements | `<br>`, `<input name="q">`, `<meta charset="utf-8">`, no closing slash needed. Every other tag, and every component, must be closed (`</p>`) or self-closed (`<path d="..." />`). |
+| Conditionals | `@if cond { <b>yes</b> } @else { <i>no</i> }`, `@if let Some(x) = opt { ... }` |
+| Loops | `@for item in &items { <li>(item.name)</li> }`, over something you can borrow (`&vec`, `&array`). The block renders through an `Fn` closure, so it cannot consume an iterator: `.collect::<Vec<_>>()` it first. |
+| An element chosen at run time | No dynamic tag names: `@match kind { Kind::Section => { <section>...</section> } Kind::Div => { <div>...</div> } }` |
+| Match | `@match n { 1 => { <b>one</b> } _ => { <i>other</i> } }` |
+| A local | `@let total = a + b;` |
+| Trusted HTML from a string | `(Raw::dangerously_create(html))` |
+| The doctype | `<!DOCTYPE html>` as the first thing in the block |
+
+- Element and attribute names are checked: a misspelled attribute does not compile.
+- A tag left open or closed by the wrong tag is an error at the opening tag:
+  ``error: `<p>` is not closed: found `</div>` where `</p>` was expected``.
+- No inline script, at compile time (a Content-Security-Policy without `'unsafe-inline'`
+  blocks it in the browser): a `<script>` with no `src` (unless its literal `type` is
+  `"application/json"` or `"application/ld+json"`, data a browser never runs), any `on*`
+  attribute (`onclick`), and a `javascript:` URL written literally in `href`, `src`, `action`
+  or `formaction` are errors that say to use a `.js` file under `scripts/`
+  (`src=(scripts::NAME)`). `type="importmap"` is executable as far as CSP is concerned, so
+  it is refused too. `Raw::dangerously_create` is the deliberate way around it.
+- Open Graph tags work as in HTML: `<meta property="og:title" content=(title)>`.
+- Inline SVG works for `svg`, `g`, `defs`, `path`, `circle`, `ellipse`, `rect`, `line`,
+  `polyline` and `polygon`. Close them explicitly: `<path d="..."></path>`. For any other
+  SVG element, keep the SVG as a string and emit it with `Raw::dangerously_create`.
+- An element or attribute the checker rejects but HTML allows can always be written as a
+  raw string the same way.
+- `rsx!` takes ownership of every variable it names, even one used only in
+  `(x.is_some())` or `(x.len())`, because the block is rendered later. `rsx_borrow!` only
+  borrows them. When you need a value after the markup, bind what the markup uses first
+  (`let count = items.len();`), or name a reference (`let items = &items;`), or use
+  `rsx_borrow!` in a page; use `rsx!` in a component when the block uses a local
+  variable, since the block outlives the function body.
+
+## When the compiler says
+
+| Message | Cause | Fix |
+|---|---|---|
+| `` `<X>` is missing the required prop `p` `` | | Add `p=...` to the tag. |
+| `` `<X>` needs children `` / `` does not take children `` | | Write `<X>...</X>`, or `<X />`. |
+| `no method named `p` found for struct `XBuilder`` | Unknown prop | Check the component's parameters; the compiler suggests the nearest name. |
+| `` `<p>` is never closed `` / `` is not closed: found `</div>` `` | | Close the tag. Only void elements (`<br>`, `<input>`, `<meta>`...) may stay open. |
+| `` `{` is not valid here `` | JSX habit, or `if`/`for` without `@` | `(expr)` for a value; `@if`, `@for`, `@match` for control flow. |
+| Two links, buttons, or a label and its field touch with no gap in the browser | `rsx!` keeps no whitespace between elements | Write `" "` between them: `</button> " " <a ...>`. Not `&nbsp;`, which stops them wrapping. |
+| `` a `<script>` without `src` ... is inline script `` | Code or an import map inline | Move the code to `scripts/name.js`; write `<script type="module" src=(crate::scripts::NAME)></script>`. Inline JSON data: `type="application/json"` or `"application/ld+json"`. |
+| `` `onclick` is an inline event handler `` (any `on*`) | An event handler attribute | Mark the element (`data-action="..."`) and add the listener in a script under `scripts/`. |
+| `` a `javascript:` URL in `href` is inline script `` | `href="javascript:..."` | A real URL, or a `<button type="button">` with a listener in a script. |
+| `` a component prop does not take `[...]` `` | `href=[option]` on a component | `maybe_href=(option)`. |
+| ``expected `&str`, found `Option<&str>` `` at a prop, with a hint to add `.expect(...)` | An `Option` given to an `Option` prop's plain setter (`href=(option)`) | `maybe_href=(option)`. Do not take the hint. |
+| `unexpected token: text with punctuation must be quoted` | `<p>Hello, world.</p>` | `<p>"Hello, world."</p>` |
+| `a component prop takes a literal, a variable or `(expr)`` | `href={ "/x/" (id) }` on a component | `href=(&format!("/x/{id}"))` |
+| `cannot find value `foo` in this scope`, pointing at a tag | `<foo>` is not an element the checker knows | Fix the name; for a real but unlisted element (`<use>`, `<foreignObject>`), emit it with `Raw::dangerously_create`. |
+| `cannot find value `components`` / `expected type, found module` at a tag | `<components::Card>` | `use crate::components::Card;` then `<Card>`. |
+| `no associated function or constant named `hx_get` found for struct `pages::elements::div`` | An attribute HTML does not define on that element | Fix the name (the compiler suggests one). `data-*` and `aria-*` always work. For others, see below. |
+| `expected `&str`, found `String`` at a prop | | Borrow it: `title=(&post.title)`. |
+| `closure may outlive the current function, but it borrows `x`` (with a wrong hint to add `move`) | `rsx_borrow!` in a component, using a local | Use `rsx!` there. |
+| `use of moved value: `x``, with "variable moved due to use in closure" under `x` inside the markup and "value moved into closure here" under the whole `rsx!` | `rsx!` moves every variable it names into its block, even in `(x.is_some())`; the later use of `x` is the error | In order of preference: bind what the markup needs before it (`let logged_in = x.is_some();`, a copy or a `&str`) and name that; or take a reference first (`let x_ref = &x;` and name `x_ref`); or use `rsx_borrow!`, if the block is rendered before `x` goes away (a page body, not a component's return). Clone only a value the markup must own. `tests/ui/pass/values_used_after_rsx.rs` shows all three. |
+| `cannot move out of `x` because it is borrowed` near `rsx!` | `rsx_borrow!` borrowed `x`, then `x` was moved | Render (or return) the block before moving `x`, or move a clone. |
+| `cannot find `not_found` in `app`` | No `src/app/not_found.rs` | Add it. |
+| `error[E0507]: cannot move out of ..., a captured variable in an `Fn` closure`, pointing at a whole `rsx!` block | `@for x in some_iterator` | Collect it into a `Vec` first and loop over `&vec`. |
+| `cannot find value `FOO` in module `scripts`` | No `scripts/foo.js`, or the name is spelled differently | The constant is the file's path, upper-cased, with `_` for `/`, `-` and `.`: `scripts/forms/enhance-form.js` is `FORMS_ENHANCE_FORM`. |
+| A test panics: `GET /x answered with a `Page` that no layout wrapped` | A route in `main.rs` returned a `Page` (often `not_found()`) | Move the handler into `src/app/.../page.rs` returning `Response`; see "A page that may not exist". |
+| `cannot find type `AppState` in the crate root` | | Define `pub struct AppState` in `main.rs`. |
+| ``pages-build: the crate `x` has no .../src/app folder`` | `build.rs` calls `generate()` before `src/app` exists | Create `src/app` with a `page.rs`. |
+| A test panics: ``the page at /x gave no `my_site::Shell`, which its layout requires`` | The page forgot `.with(Shell { ... })` | Add `.with(...)` to that page's `Page`. |
+| `tailwindcss not found` | | `just setup` in the workspace root. |
+| `pages-build: .../middleware.rs wraps no page` | A `middleware.rs` in a folder with no `page.rs` in or below it | Move it beside the pages it is for, or delete it. |
+| `two pages map to the URL /x` | A page and a `(group)` page collide | Move or rename one. |
+| The page shows with no styles or no `<html>` | A `Page` returned from a route in `main.rs` | Move the handler into a `page.rs`. |
+| A page is stale after a change (the old text, the old stylesheet URL) | `PAGES_EXPORT_DIR` points at an export from an older build | Run `<site> export <dir>` again with the new build and restart the server. Check: an exported response's `etag` is strong (`"..."`), a rendered one's weak (`W/"..."`). |
+| `<path> is marked .prerender() but answered 404` (or a redirect) from `export` | A prerendered page that can fail | Remove `.prerender()` from that page. |
+| `refusing to export into <dir>: it is not empty and has no .pages-export file` | Wrong directory | Export into a new or empty directory, or the one an earlier export wrote. |
+| `pages::exported::serve: cannot use <dir>: ... not an export directory` (a panic at startup) | `PAGES_EXPORT_DIR` names a directory no export wrote | Point it at the directory `<site> export` wrote. |
+| `pages::exported::serve: the export directory <dir> does not exist` (a panic at startup) | `PAGES_EXPORT_DIR` is set but the export was never run there | Run `<site> export <dir>` before starting the server, or unset the variable to render every page. |
+
+To allow an attribute the checker does not know (a library's `hx-get`, say), declare it
+once in the site and import the trait where it is used:
+
+```rust
+use pages::prelude::*;
+
+#[allow(non_upper_case_globals)]
+pub trait HtmxAttributes: GlobalAttributes {
+    const hx_get: hypertext::validation::Attribute = hypertext::validation::Attribute;
+}
+impl<T: GlobalAttributes> HtmxAttributes for T {}
+```
+
+## Everything else is axum
+
+```rust
+let router = app::router()                       // the generated pages
+    .route("/contact", post(contact))            // a form: a plain handler
+    .nest_service("/assets", ServeDir::new(...)) // a folder of static files
+    .route_service("/favicon.ico", ServeFile::new(...)) // one file at a root URL
+    .with_state(AppState { ... });
+```
+
+`crate::AppState` must exist, since the generated router is a `Router<AppState>`. It holds
+what handlers share (a database pool, API clients); pages take it as `State<AppState>`.
+
+Client scripts are not static files: see Scripts. `static/` (served by `ServeDir`) is for
+images, fonts and other files whose names you control.
+
+## Sitemaps
+
+The framework knows a page's path, not what a sitemap says about it. A site keeps that in a
+table of its own, keyed by path, beside a list of the pages it leaves out on purpose, and a
+test ties both to `app::FIXED_PATHS`. `sites/calendar/src/sitemap.rs` is the example:
+
+```rust
+pub const LISTED: &[Entry] = &[
+    Entry { path: "/", changefreq: "weekly", priority: "1.0" },
+    Entry { path: "/privacy", changefreq: "yearly", priority: "0.3" },
+];
+pub const UNLISTED: &[&str] = &["/manage"];   // why, in a comment
+
+#[test]
+fn every_fixed_page_is_listed_or_unlisted() {
+    // each FIXED_PATHS entry is in exactly one of LISTED and UNLISTED,
+    // and every path in either is in FIXED_PATHS
+}
+```
+
+- A new page fails that test until someone puts it in one of the lists; a deleted page fails
+  it until its entry goes.
+- The table's order is the sitemap's. Pages with parameters (`/blog/[slug]`) are added from
+  their data in the handler, after the table.
+- `/sitemap.xml` is a plain route in `main.rs`; `robots.txt` names it.
+
+## Scripts
+
+Client scripts are plain `.js` files (ES modules) in `scripts/`. There is no TypeScript or
+bundling step. `pages_build::scripts("scripts")` in `build.rs` embeds every `*.js` under it
+(recursively; `*.test.js` files are left out) in the binary, with brotli and gzip copies
+made at build time, and writes `scripts.rs`:
+
+- `scripts::PREFIX` is `/scripts.<hash>`, one hash over every file: any change to any
+  script changes every URL, so they are cached forever, and a module imports another by
+  relative URL (`import { x } from "./picker.js"`).
+- One constant per file holding its URL, the path upper-cased with `_` for every other
+  character: `scripts/booking.js` is `scripts::BOOKING`, `scripts/forms/enhance-form.js` is
+  `scripts::FORMS_ENHANCE_FORM`. A wrong name does not compile; two files that map to one
+  name fail the build, naming both.
+- `.merge(pages::assets::routes(scripts::ASSETS))` in `router()` serves them, exactly as the
+  stylesheet: `cache-control: public, max-age=31536000, immutable`, brotli or gzip by
+  `Accept-Encoding`, a strong `ETag` and `304`. `pages::compression()` leaves them alone.
+
+Nothing runs inline: `rsx!` refuses a `<script>` without `src`, `on*` attributes and
+`javascript:` URLs at compile time (see rsx syntax), so a strict Content-Security-Policy
+(`script-src 'self'`) holds.
+
+Load a script where it is needed: a component renders its own tag (see Components), a page
+uses `.head(rsx! { <script type="module" src=(crate::scripts::BOOKING)></script> })`.
+
+## Static pages and compression
+
+Every page is a request handler and is rendered per request; that is the default and the
+normal case. Static is only an optimisation, declared on an ordinary page:
+
+```rust
+pub async fn page() -> Page {
+    Page::new("Privacy", rsx! { ... }).description("...").prerender()
+}
+```
+
+`.prerender()` says "this page is the same for every request". It changes nothing about the
+response: without an export, the page renders per request like any other. With one, the
+server answers it from files written at build time, compressed once at the best level.
+Removing `.prerender()` makes the page dynamic again; nothing else changes.
+
+**Do not** mark a page that reads anything from the request or the world: state or a
+database, cookies or headers (a guard), the clock, the query string, or a path parameter.
+`/` in `sites/notes` lists notes, so it is not marked; `/login` and the GET of `/new` are.
+A page with a `post` handler can be marked: only its GET is exported, and POST still runs
+the handler, which may re-render the form with errors.
+
+- **Export:** `cargo run --release -p <site> -- export <dir>` renders, in-process, every URL in
+  `app::FIXED_PATHS` (each `page.rs` without a `[param]` or `[...rest]` segment) and writes
+  each response marked `.prerender()` as `<dir>/<path>/index.html` (`/` is
+  `<dir>/index.html`), with `index.html.br` (brotli 11) and `index.html.gz` (gzip 9) beside
+  it. It prints one line per page, `exported` or `skipped`. A marked page that does not
+  answer 200 is an error, and nothing is changed. The directory ends up holding this export
+  only: an earlier export's files are deleted, and a directory that is not empty and has no
+  `.pages-export` file (so no export wrote it) is refused.
+- **Serve:** with `PAGES_EXPORT_DIR=<dir>`, `router()` wraps the site in
+  `pages::exported::serve`. It scans `<dir>` once at startup. A GET or HEAD for an exported
+  path (query string ignored) gets the file: brotli, gzip or plain HTML by `Accept-Encoding`,
+  with `content-length`, `vary`, `etag` (per encoding), `last-modified`, and `304` for a
+  matching `If-None-Match`, or, without one, an `If-Modified-Since` no older than the file.
+  Everything else goes to the router as usual: other methods, and paths not exported.
+  Leave `PAGES_EXPORT_DIR` unset in development and tests, so every page renders. Set to a
+  directory that does not exist, or that no export wrote, the server refuses to start,
+  naming it: a configured export is never silently ignored.
+- **An export freezes what the page and its layouts read.** The exported file holds
+  everything the page *and every layout above it* computed at export time: the year in a
+  footer, an environment variable, a setting from a `static`. Re-export on every deploy
+  (and whenever those change). A layout that reads something that must be current on each
+  request (the time, a feature flag, a cookie) rules out `.prerender()` for every page
+  under it.
+- **After changing a prerendered page**, export again and restart the server: the files are
+  what is served, and the index is read only at startup.
+- **Compression:** `.layer(pages::compression())` in `router()` compresses rendered
+  responses with brotli or gzip at the *fastest* level, which keeps memory per concurrent
+  response small. It never re-compresses an exported file or an asset, and skips images,
+  fonts, video and audio (already compressed), so it is safe as a layer over the whole
+  site, `ServeDir` of media included. For another level, build
+  `tower_http::compression::CompressionLayer` yourself with `.quality(...)`.
+- **Caching headers** are the site's policy, not the framework's: the framework sets
+  `cache-control` only on hashed assets (`immutable`). For pages, add one layer, outermost,
+  after `exported::serve`, so it covers a page whether it is rendered or answered from a
+  file (`tower-http` with its `set-header` feature):
+
+  ```rust
+  use tower_http::set_header::SetResponseHeaderLayer;
+  let router = router.layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=300")));
+  ```
+
+  `if_not_present` keeps the assets' `immutable` and anything a page set itself with
+  `.header(...)`. A rendered page has a weak `ETag` and no `Last-Modified`; an exported one
+  has a strong `ETag` and `Last-Modified`.
+- **Tests:** export into a `tempfile::tempdir()` and wrap `crate::router()` in
+  `pages::exported::serve` yourself, as `sites/notes/src/tests.rs` does; do not set the
+  environment variable in a test.
+
+## A page as bytes at startup
+
+Some answers are not made by a route: the page a rate limiter sends, the 404 a static-file
+fallback serves. Render them once at startup with `pages::fetch`, which sends a GET through
+the router in-process (every layout, the validator, nothing on the network) and returns
+`Fetched { status, headers, extensions, body }`, the body as `Bytes`.
+
+Render them after `with_state`, and hand the bytes to the layer that sends them, as that
+layer's own state. They never go into `AppState`: the pages need the state to render, so a
+state that holds their output can only be filled in after the router exists (a `OnceLock`,
+a second startup phase, async test helpers).
+
+```rust
+// main.rs. src/app/too-many-requests/page.rs is a page like any other; it may read the state.
+async fn site(state: AppState) -> axum::Router {
+    let pages = app::router().with_state(state.clone());
+    let too_many = pages::fetch(&pages, "/too-many-requests").await.body;
+    pages
+        .merge(api::router().with_state(state))
+        .layer(axum::middleware::from_fn_with_state(too_many, rate_limit))   // the bytes are its state
+}
+
+async fn rate_limit(State(page): State<Bytes>, request: Request, next: Next) -> Response { ... }
+```
+
+`site()` becomes `async`, and so does `router()`; tests call `crate::router().await`.
+`crates/pages/tests/startup_pages.rs` is the recipe as a test.
+
+- A handler outside `src/app` that answers with the 404 page should be a `page.rs` returning
+  `crate::app::not_found().await` (see "A page that may not exist"), not hold the bytes.
+- Fetch through the router with state applied, before compression and
+  `pages::exported::serve`: the bytes are then the uncompressed HTML.
+- `fetch` does not check that the page went through a layout, as the test helpers do: it
+  returns what the router answers. Check the status, as the test does.
+- The page keeps its route: `GET /too-many-requests` answers what a refused visitor sees,
+  with its own status (429, so nothing indexes it). There is no unrouted kind of page, on
+  purpose: every page is tested with `get(&router, path)` the same way, and hiding one
+  would need a second way to render. If a path really must not answer, refuse it in front
+  of the router, after the fetch (a `.layer` in `main.rs` that answers that path with the
+  404 bytes).
+
+## Tests
+
+A site's tests live in `src/tests.rs`, declared in `main.rs` as `#[cfg(test)] mod tests;`.
+A test of one page's (or layout's) own functions may sit at the bottom of its `page.rs` or
+`layout.rs`, in `#[cfg(test)] mod tests { use super::*; ... }`, and can call
+`crate::router()` like any test. Only the file's top-level `pub async fn`s are handlers, so
+a test named `post`, or a string that says `pub async fn post`, adds no route. Snapshot
+tests stay in `src/tests.rs`: insta writes `snapshots/` beside the test's file, and under
+`src/app` that folder would sit in the route tree and rebuild the router on every update.
+`sites/notes/src/app/new/page.rs` has the example.
+`main.rs` builds the whole site in `fn router() -> axum::Router` (state applied), and
+`main` only serves it, so tests get exactly what the server does. The site turns on the
+helpers in `[dev-dependencies]` only:
+
+```toml
+[dev-dependencies]
+pages = { workspace = true, features = ["testing"] }
+insta = "1"
+```
+
+```rust
+use pages::testing::{get, internal_links, post_form, pretty, send};
+
+#[tokio::test]
+async fn privacy() {
+    let page = get(&crate::router(), "/privacy").await;   // in-process: no port, no server
+    assert_eq!(page.status, axum::http::StatusCode::OK);
+    insta::assert_snapshot!("privacy", pretty(&page.body));
+}
+```
+
+| Helper | |
+|---|---|
+| `get(&router, path)` | Sends a GET through the router (as `pages::fetch`). Returns `Rendered { status, headers, body }`. Redirects are not followed: check `status` and `headers["location"]`. |
+| `post_form(&router, path, &[("title", "Hi")])` | Posts the fields as an HTML form would. |
+| `send(&router, request)` | Any `axum::http::Request<axum::body::Body>`: a cookie, a header, JSON. `Request::get("/admin").header("cookie", "admin=1").body(Body::empty()).unwrap()` |
+| `pretty(html)` | The HTML with one tag per line, for readable snapshot diffs. Changes nothing else. |
+| `internal_links(html)` | Every `href`, `src` and `srcset` URL starting with `/`, deduplicated, in order. |
+
+`get`, `post_form` and `send` panic when the answer is a `Page` that did not come through
+`app::router()` (a `Page` from a route in `main.rs`, which a browser would get without its
+layout), naming the method and path. Pages from a site with no `layout.rs` at all are fine:
+the check is that the page went through the generated router, not that a layout exists.
+
+- Snapshots are in `src/snapshots/`. After an intended change, accept the new ones with
+  `INSTA_UPDATE=always cargo test` (or `cargo insta accept`, if installed), then read the diff.
+- The component macro's and `rsx!`'s compile errors are tested with `trybuild` in
+  `crates/pages/tests/ui/` (driver `tests/ui/main.rs`). After a compiler upgrade or an intended change to a message,
+  regenerate the `.stderr` files with `TRYBUILD=overwrite cargo test -p pages --test ui`.
+  The toolchain is pinned in `rust-toolchain.toml` because those files depend on it.
+
+## Styles
+
+A site has one stylesheet, compiled by Tailwind 4's standalone binary from `build.rs`. No
+Node. A site with plain CSS and no Tailwind calls
+`pages_build::stylesheet(&["styles/global.css", "styles/forms.css"])` instead: the files
+are joined in order, as written, and everything below about `styles::CSS` and `HREF` is
+the same. Either way there is one stylesheet per site, and no per-component scoped styles:
+give a component's rules their own class names.
+
+- `just setup` (once per machine; macOS or Linux, arm64 or x64) fetches the pinned Tailwind
+  release into `tools/tailwindcss` and checks its SHA-256. To use another binary, set `TAILWINDCSS_BIN`;
+  failing both, `tailwindcss` on `PATH` is used.
+- `build.rs`:
+
+  ```rust
+  fn main() {
+      pages_build::generate();
+      pages_build::tailwind("styles/app.css");   // minified in release builds
+  }
+  ```
+
+- `main.rs` includes the result and serves it with one line. `HREF` contains a hash of
+  the CSS, so it is cached forever; brotli (quality 11) and gzip (level 9) copies are made
+  at build time and chosen by `Accept-Encoding`, as for scripts:
+
+  ```rust
+  mod styles {
+      include!(concat!(env!("OUT_DIR"), "/styles.rs"));   // CSS, HREF and ASSETS
+  }
+
+  // in router(): .merge(pages::assets::routes(styles::ASSETS))
+  ```
+
+- The root layout links it: `<link rel="stylesheet" href=(crate::styles::HREF)>`. Pages do
+  not add stylesheets of their own.
+- `styles/app.css` holds everything: `@import "tailwindcss";`, the `@source` lines, the
+  theme (brand colours and fonts in `@theme`), `@font-face` rules, and any plain CSS rules.
+  The calendar's is the example.
+- Tailwind scans `src/` (and whatever `@source` adds) for class names as text. It sees
+  only complete class names written as plain strings: `class="text-primary"` or a
+  `const CARD: &str = "rounded-lg ..."` works, but `class={ "text-" (colour) }` does not
+  generate a rule. Choose between whole names instead:
+  `class=(if active { "text-primary" } else { "text-text" })`.
+
+## Using pages in another workspace
+
+The three crates are self-contained (no workspace-inherited keys), so they drop into any
+Cargo workspace. To add pages to one:
+
+1. Copy, keeping the relative layout:
+   - `crates/pages`, `crates/pages-build`, `crates/pages-macros` (into the workspace's
+     crates folder; the paths below assume `crates/`),
+   - `vendor/hypertext-macros` and `vendor/hypertext-macros.patch` (into `vendor/`),
+   Each crate folder carries its own `rustfmt.toml` (the style it is formatted in), so
+   `cargo fmt --check` stays clean for the crates without touching the host's code: copy
+   the folders whole, and do not move that file to the workspace root, where it would
+   reformat everything else.
+   Leave out `crates/pages/tests/ui` unless the workspace uses the toolchain in this
+   repository's `rust-toolchain.toml`: its `.stderr` files are compiler output for that
+   version, so `cargo test` fails on any other. Copy everything else: no other test reads
+   anything outside its own crate.
+2. In the workspace's `Cargo.toml`:
+
+   ```toml
+   [workspace]
+   resolver = "3"                # the crates are edition 2024
+   members = ["crates/*", ...]   # must include the three crates and the site
+   exclude = ["vendor"]          # the vendored macros are a patch, not a member
+
+   [patch.crates-io]
+   hypertext-macros = { path = "vendor/hypertext-macros" }
+   ```
+
+   The patch is not optional: without it `rsx!` components and the unclosed-tag errors do
+   not work.
+3. In the site's `Cargo.toml` (paths relative to the site):
+
+   ```toml
+   [dependencies]
+   axum = "0.8"
+   tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+   tower-http = { version = "0.7", features = ["fs"] }   # if the site uses it: 0.7, as pages does
+   pages = { path = "../../crates/pages", features = ["export"] }
+   hypertext = "0.12"
+
+   [dev-dependencies]
+   pages = { path = "../../crates/pages", features = ["testing"] }
+
+   [build-dependencies]
+   pages-build = { path = "../../crates/pages-build" }
+   ```
+
+   pages uses tower-http 0.7 and brotli 9 (the version tower-http 0.7's compression pulls
+   in). A site on another tower-http major links two copies of both; check with
+   `cargo tree -d -e normal -p <site>`. (In this repository, `sites/calendar/tests/dependencies.rs`
+   checks it against the lockfile.)
+4. Write the site as in "Starting a site". Plain CSS (`pages_build::stylesheet`) needs
+   nothing else; `pages_build::tailwind` needs the Tailwind binary (`TAILWINDCSS_BIN`, or
+   `tailwindcss` on `PATH`; `just setup` and `tools/` are this repository's).
+
+Rust 1.88 or later is needed (edition 2024 and `let` chains). Checked by building a one-page
+site in a fresh workspace with Rust 1.94.0 and 1.99.1.
+
+## Upgrading hypertext
+
+`rsx!` comes from a patched copy of `hypertext-macros` in `vendor/`. The changes (components
+built through a checked builder; errors for unclosed tags, `[...]` on a prop and inline
+script) are kept as
+`vendor/hypertext-macros.patch`.
+
+- To upgrade: set the new `hypertext` version in `Cargo.toml`, run `cargo fetch`, then
+  `just vendor-hypertext <version>`. It rebuilds `vendor/hypertext-macros` from the release
+  and applies the patch; if a hunk fails, `patch` names it. Then `cargo test --workspace`.
+- After editing `vendor/hypertext-macros` by hand, run `just vendor-hypertext-diff` to
+  rewrite the patch file.

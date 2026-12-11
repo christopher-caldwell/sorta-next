@@ -1,0 +1,36 @@
+---
+source: sites/notes/src/tests.rs
+expression: pretty(&body)
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>All notes</title>
+<link rel="stylesheet" href="/styles.HASH.css">
+</head>
+<body class="bg-paper text-ink">
+<header class="p-4 bg-ink text-paper">
+<a href="/">Notes</a> <a href="/new">New</a>
+</header>
+<main class="mx-auto max-w-2xl p-4">
+<h1 class="mb-4 text-2xl font-bold text-ink">Notes</h1>
+<div class="space-y-3">
+<article class="rounded-lg border border-ink/20 bg-white p-4" data-kind="card">
+<h2 class="text-lg font-semibold text-ink">
+<a href="/notes/1">First note</a>
+</h2>
+<span class="text-xs text-ink/60">#intro</span>
+<div class="mt-2 text-ink/80">Hello there.</div>
+</article>
+<article class="rounded-lg border border-ink/20 bg-white p-4" data-kind="card">
+<h2 class="text-lg font-semibold text-ink">
+<a href="/notes/2">Second note</a>
+</h2>
+<div class="mt-2 text-ink/80">Buy milk.</div>
+</article>
+</div>
+</main>
+</body>
+</html>

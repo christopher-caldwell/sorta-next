@@ -1,0 +1,71 @@
+---
+source: sites/calendar/src/tests.rs
+expression: pretty(&body)
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#1A1A1A">
+<title>SMS Terms | Craft Code</title>
+<meta name="description" content="The terms for Craft Code's appointment reminder texts.">
+<link rel="canonical" href="https://calendar.craftcode.solutions/sms-terms">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Craft Code">
+<meta property="og:url" content="https://calendar.craftcode.solutions/sms-terms">
+<meta property="og:title" content="SMS Terms | Craft Code">
+<meta property="og:description" content="The terms for Craft Code's appointment reminder texts.">
+<meta property="og:image" content="https://calendar.craftcode.solutions/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/assets/montserrat-latin-wght-normal.l_AIctKy.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/inter-latin-wght-normal.Dx4kXJAl.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/styles.HASH.css">
+</head>
+<body class="bg-background text-text antialiased">
+<div class="mx-auto min-h-screen w-full max-w-[1060px] px-4 pb-16 pt-6 sm:px-6 lg:pt-10">
+<header class="mb-6 lg:mb-8">
+<a href="/" class="inline-block rounded-xs" aria-label="Book a call with Craft Code">
+<img src="/assets/horizontal-cropped.6utIdbA5_BFt9N.webp" srcset="/assets/horizontal-cropped.6utIdbA5_BFt9N.webp 1x, /assets/horizontal-cropped.6utIdbA5_1jdAlt.webp 2x, /assets/horizontal-cropped.6utIdbA5_Z1KROMK.webp 3x" alt="" loading="eager" decoding="async" width="79" height="40" class="logo-lockup [--logo-h:2.25rem] sm:[--logo-h:2.5rem]">
+</a>
+</header>
+<main>
+<article class="policy rounded-lg border border-text/10 bg-surface px-6 py-10 text-sm leading-relaxed text-text/80 sm:px-12 sm:py-12">
+<h1 class="font-heading text-2xl font-semibold text-white">SMS Terms</h1>
+<p class="mt-2 text-text/60">Effective December 4, 2026</p>
+<h2>The program</h2>
+<p>Craft Code appointment reminders, sent by CRAFT CODE LLC. If you opt in, you get a text reminding you of a call you booked at calendar.craftcode.solutions.</p>
+<h2>How to opt in</h2>
+<p>When you book a call, enter your mobile number and check the box agreeing to text reminders. The box starts unchecked. Consent is not a condition of booking.</p>
+<h2>Message frequency</h2>
+<p>1 message per booking.</p>
+<h2>Cost</h2>
+<p>Message and data rates may apply, depending on your mobile plan.</p>
+<h2>How to opt out</h2>
+<p>Reply <strong>STOP</strong> to any message. You’ll get one message confirming you’re opted out, and no more texts after that unless you opt in again when you book.</p>
+<h2>Help</h2>
+<p>Reply <strong>HELP</strong> to any message, or email <a href="mailto:christopher@craftcode.solutions">christopher@craftcode.solutions</a>.</p>
+<h2>Supported numbers</h2>
+<p>Texts go only to US and Canadian mobile numbers.</p>
+<h2>Carriers</h2>
+<p>Carriers are not liable for delayed or undelivered messages.</p>
+<h2>Privacy</h2>
+<p>No mobile information will be shared with third parties or affiliates for marketing or promotional purposes. See the <a href="/privacy">Privacy Policy</a>.</p>
+<h2>Contact</h2>
+<p>CRAFT CODE LLC, <a href="mailto:christopher@craftcode.solutions">christopher@craftcode.solutions</a>
+</p>
+</article>
+</main>
+<footer class="mt-8 flex justify-center gap-6 text-xs text-text/60">
+<a href="/privacy" class="link-quiet">Privacy Policy</a>
+<a href="/sms-terms" class="link-quiet">SMS Terms</a>
+</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,5 @@
+error: a `<script>` without `src` (`type="importmap"`) is inline script, which a Content-Security-Policy without 'unsafe-inline' blocks: put the code in a `.js` file under `scripts/` and write `<script type="module" src=(scripts::NAME)></script>`. Inline data is allowed with a literal `type` of "application/json" or "application/ld+json". To emit it anyway, deliberately, write the markup in `Raw::dangerously_create(...)`.
+ --> tests/ui/fail/inline_importmap.rs:5:21
+  |
+5 |     let _ = rsx! { <script type="importmap">r#"{"imports": {}}"#</script> }.render();
+  |                     ^^^^^^
