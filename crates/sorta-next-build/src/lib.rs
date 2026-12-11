@@ -57,10 +57,33 @@ pub fn generate() {
         fail(&missing_app_message(&env::var("CARGO_PKG_NAME").unwrap_or_default(), &root));
     }
 
+    check_dependency(Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()));
+
     let code = generate_from(&root);
 
     let dest = PathBuf::from(env::var("OUT_DIR").unwrap()).join("routes.rs");
     fs::write(dest, code).unwrap();
+}
+
+/// The generated code names `::sorta_next` and `crate::AppState`; say so here, in words, when
+/// the dependency is missing or renamed, instead of leaving rustc's "unresolved path" errors
+/// in `routes.rs`.
+fn check_dependency(manifest_dir: &Path) {
+    let Ok(manifest) = fs::read_to_string(manifest_dir.join("Cargo.toml")) else { return };
+    if let Some(message) = dependency_message(&manifest) {
+        fail(&message);
+    }
+}
+
+fn dependency_message(manifest: &str) -> Option<String> {
+    if manifest.contains("sorta-next") || manifest.contains("sorta_next") {
+        return None;
+    }
+    Some(
+        "sorta-next-build: the generated routes call `::sorta_next`, but this crate's Cargo.toml has no `sorta-next` dependency. \
+         Add `sorta-next` under [dependencies] (not renamed), and define `AppState` at the crate root (`pub struct AppState {}` is enough)."
+            .to_owned(),
+    )
 }
 
 fn missing_app_message(package: &str, root: &Path) -> String {
@@ -74,8 +97,9 @@ fn missing_app_message(package: &str, root: &Path) -> String {
 /// The generated source for the app directory `app_dir`, the body of `routes.rs`.
 ///
 /// Panics, naming both files, if two pages map to the same URL. Under `build.rs` that fails
-/// the build with the message.
-pub fn generate_from(app_dir: &Path) -> String {
+/// the build with the message. Private: `generate` is the entry point, and the unit tests
+/// call this.
+fn generate_from(app_dir: &Path) -> String {
     let mut out = Output::default();
     let router = visit(app_dir, &[], &mut out);
 
@@ -88,7 +112,12 @@ pub fn generate_from(app_dir: &Path) -> String {
     code.push_str(&out.fns);
     writeln!(
         code,
-        "\n/// Every page, with its layouts and middleware. `state` is handed to the `middleware.rs` files; apply it\n/// to the router with `.with_state` as usual.\npub fn router(state: &crate::AppState) -> ::axum::Router<crate::AppState> {{\n    ::sorta_next::__private::app({router}(state))\n}}"
+        "\n// Needs the `sorta-next` dependency under its own name, and `AppState` defined at the crate root."
+    )
+    .unwrap();
+    writeln!(
+        code,
+        "/// Every page, with its layouts and middleware. `state` is handed to the `middleware.rs` files; apply it\n/// to the router with `.with_state` as usual.\npub fn router(state: &crate::AppState) -> ::axum::Router<crate::AppState> {{\n    ::sorta_next::__private::app({router}(state))\n}}"
     )
     .unwrap();
     let mut fixed: Vec<&str> = out.pages.iter().map(|(url, _)| url.as_str()).filter(|url| !url.contains('{')).collect();
@@ -426,6 +455,16 @@ fn sanitize(segment: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_manifest_without_sorta_next_is_told_what_to_add() {
+        assert!(
+            dependency_message("[package]\nname = \"x\"\n[dependencies]\naxum = \"0.8\"\n")
+                .unwrap()
+                .contains("Add `sorta-next`")
+        );
+        assert!(dependency_message("[dependencies]\nsorta-next = \"0.1\"\n").is_none());
+    }
+
     #[test]
     fn the_nearest_tools_folder_above_the_crate_has_the_binary() {
         let repo = tempfile::tempdir().unwrap();
