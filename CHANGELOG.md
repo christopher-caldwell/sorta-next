@@ -39,6 +39,20 @@ Breaking changes are listed in MIGRATING.md, "Upgrading from 0.0.1 to 0.1.0".
   hands the state down to it (`from_fn_with_state(state.clone(), ...)`). The site still applies
   the state with `.with_state`. **Breaking:** both signatures; every `app::router()` call and
   `middleware.rs` takes the new argument.
+- **Breaking:** layouts take `children: &Markup` (a framework type for rendered markup) and
+  return `impl Renderable` or `Layout`; `meta.head` is a `Markup`. `Page::new`, `Page::head`
+  and `Layout::new` take `impl Renderable`, so a `String` is escaped text and trusted markup
+  is `Raw::dangerously_create(html)`. `IntoHtml` is removed.
+- **Breaking:** `sorta-next-rsx` exports `rsx!`, `rsx_borrow!` and the `Renderable` derive only.
+  `maud!`, `maud_borrow!`, `*_static!`, `attribute!` and upstream's `#[component]` are gone.
+- **Breaking:** `sorta_next::hypertext` is no longer re-exported. The prelude names the
+  hypertext items a site uses, and `sorta_next::Attribute` covers custom attributes. A
+  hypertext bump is a breaking release only if one of those items changes.
+- `Meta`, `assets::Asset` and `Fetched` are `#[non_exhaustive]`. `with_layout` and the
+  generated asset constructor moved to `__private`.
+- `sorta_next_build::generate_from` is private. `build.rs` fails with a message naming the
+  fix when `sorta-next` is missing from `Cargo.toml`; the generated routes say they need
+  `AppState` at the crate root.
 
 ## 0.0.1 (2026-12-11)
 

@@ -18,15 +18,15 @@ dependencies with the versions below, and delete what you do not need. A site is
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 serde = { version = "1", features = ["derive"] }
-sorta-next = { version = "0.0.1", features = ["export"] }   # export: the `export` subcommand
+sorta-next = { version = "0.1", features = ["export"] }   # export: the `export` subcommand
 
 [dev-dependencies]
-sorta-next = { version = "0.0.1", features = ["testing"] }
+sorta-next = { version = "0.1", features = ["testing"] }
 insta = "1"
 tempfile = "3"                    # for tests that export
 
 [build-dependencies]
-sorta-next-build = "0.0.1"
+sorta-next-build = "0.1"
 ```
 
 Nothing else: `rsx!` reaches its runtime through `sorta-next`, so a site never names
@@ -49,7 +49,7 @@ mod components;
 mod tests;
 
 mod app {
-    include!(concat!(env!("OUT_DIR"), "/routes.rs")); // app::router(), app::not_found(), app::FIXED_PATHS
+    include!(concat!(env!("OUT_DIR"), "/routes.rs")); // app::router(&state), app::not_found(), app::FIXED_PATHS
 }
 mod styles {
     include!(concat!(env!("OUT_DIR"), "/styles.rs")); // styles::HREF, styles::ASSETS
@@ -63,15 +63,17 @@ pub struct AppState {} // must exist, even if empty
 
 /// Every route, rendered. `export` renders from this.
 fn site() -> axum::Router {
-    app::router()
+    let state = AppState {};
+    app::router(&state) // the state goes to each folder's middleware.rs
         .merge(sorta_next::assets::routes(styles::ASSETS)) // see Styles
         .merge(sorta_next::assets::routes(scripts::ASSETS)) // see Scripts
-        .with_state(AppState {})
+        .with_state(state)
         .layer(sorta_next::compression()) // see Static pages and compression
 }
 
 /// What the server answers with, and what tests call: the site, plus exported pages from
-/// files when SORTA_NEXT_EXPORT_DIR is set (it panics if that directory is missing).
+/// files when SORTA_NEXT_EXPORT_DIR is set (it panics if that directory is missing or is not
+/// an export).
 fn router() -> axum::Router {
     match std::env::var_os("SORTA_NEXT_EXPORT_DIR") {
         Some(dir) => sorta_next::exported::serve(site(), dir),
@@ -203,22 +205,36 @@ A name or value that is not valid in a header panics, like an invalid route: it 
 mistake in the code. Site-wide policy (security headers, `cache-control` for everything
 else) is a tower layer in `main.rs`, not a call on every page.
 
-**Every page gets a validator.** `app::router()` gives each `Page` it answers with status
-200 a weak `ETag` of the finished HTML (after every layout), and answers a GET or HEAD whose
+**Every answer from `src/app` gets a validator.** `app::router(&state)` gives each GET or
+HEAD answer with status 200 (a `Page`, JSON, a file a `page.rs` returns) a weak `ETag` of
+the finished body (after every layout), and answers a GET or HEAD whose
 `If-None-Match` matches with `304 Not Modified`, the `ETag` and no body (headers such as
 `cache-control` are kept). It is done once, outside every layout, at the one place the
 page is already a single buffer, so a site needs no validator middleware of its own and the
 body is not buffered again. It costs what hashing the page costs (about 4 µs for 17 KB).
 
-- Other statuses (a 404, a 422 form with errors), responses that are not pages, and a page
-  that sets its own `.header(header::ETAG, ...)` are left alone.
+- Other statuses (a 404, a 422 form with errors), other methods (a POST answer), a response
+  that sets its own `etag`, one whose size is not known up front (a stream) or is over 4 MiB
+  are left alone.
 - The tag is weak (`W/"..."`) because the same page goes out under more than one encoding.
   Exported pages (see Static pages) keep their own strong, per-encoding tags.
 - A page whose own `cache-control` has `no-store` (`.header(header::CACHE_CONTROL,
   "private, no-store")`, or set by its folder's `middleware.rs`) gets no `ETag` and is never
   answered 304: nothing may keep it, so there is nothing to revalidate. That is the only
-  opt-out. A `cache-control` added by a layer in `main.rs` is outside `app::router()` and is
-  not seen here.
+  opt-out. A `cache-control` added by a layer in `main.rs` is outside `app::router(&state)`
+  and is not seen here.
+
+**Routes you add yourself** (`.route`, `.nest_service`, `.merge`) are not under `src/app`, so
+they get no validator from the router. To give them (or any router) the same weak `ETag`
+and 304, add the layer, and put compression outside it:
+
+```rust
+router.with_state(state).layer(sorta_next::validators()).layer(sorta_next::compression())
+```
+
+`validators()` is the same code the generated router runs: it skips what already has an
+`etag` or `no-store`, anything that is not a 200 GET or HEAD, streams, and bodies over
+4 MiB. A response that passes through both gets one tag.
 
 **Layouts wrap only what files under `src/app` return.** A `Page` returned from a route you
 add yourself in `main.rs` reaches the browser as a bare fragment, with no `<html>`. Anything
@@ -313,12 +329,18 @@ router and returns it with layers added:
 // src/app/admin/middleware.rs: everything under /admin
 use axum::{Router, middleware::from_fn};
 
-pub fn middleware(router: Router<crate::AppState>) -> Router<crate::AppState> {
-    router.route_layer(from_fn(private))   // any tower layer works the same way
+pub fn middleware(router: Router<crate::AppState>, state: &crate::AppState) -> Router<crate::AppState> {
+    router
+        .route_layer(from_fn(private))                                  // any tower layer works the same way
+        .route_layer(from_fn_with_state(state.clone(), count_requests)) // a layer that needs the state
 }
 
 async fn private(request: Request, next: Next) -> Response { ... }
+async fn count_requests(State(state): State<crate::AppState>, request: Request, next: Next) -> Response { ... }
 ```
+
+The signature is always these two arguments; ignore `state` (`_state`) when the layer
+does not need it.
 
 - It covers every route in its folder and below (`page`, `post` and the other methods,
   pages in subfolders), and nothing else. For one page, the page's own folder is the
@@ -328,21 +350,24 @@ async fn private(request: Request, next: Next) -> Response { ... }
   out like any page, and a `cache-control: no-store` it sets turns off the validator.
 - Use `route_layer`, not `layer`: it applies to the routes only, and at the root it keeps
   the 404 fallback out.
-- It does not get `AppState`: layers are applied before `with_state`. A layer that needs
-  something built at startup carries it itself, or goes in `main.rs` (after `with_state`,
-  as in "A page as bytes at startup"); a check that needs the state is an extractor.
+- It gets the `AppState` that was passed to `app::router(&state)`, by reference, so a layer
+  built with `from_fn_with_state` can hold a clone of it. The state is still applied to the
+  router by you, with `.with_state(state)`, after `app::router(&state)`.
 - A `middleware.rs` with no `page.rs` in or below its folder fails the build, naming it.
 
 For the whole site (security headers, logging, compression), add tower layers in
 `main.rs` as in any axum app.
 
 `.head(...)` is how a page adds its own scripts, stylesheets or link tags to the document's
-`<head>`. It takes an `rsx!` block or a string of markup, and can be called more than once.
+`<head>`. It takes an `rsx!` block (anything `Renderable`), and can be called more than
+once. A `String` is text and is escaped; for trusted markup wrap it in
+`Raw::dangerously_create(html)`.
 
 ## Layouts
 
-`layout.rs` exports `layout`. It gets the page's `Meta` and the already-rendered inner HTML.
-The root layout writes the whole document.
+`layout.rs` exports `layout`. It gets the page's `Meta` and the already-rendered inner
+HTML as `&Markup`, and returns anything `Renderable` (or a `Layout`, below). The root
+layout writes the whole document.
 
 | `Meta` field | |
 |---|---|
@@ -351,11 +376,15 @@ The root layout writes the whole document.
 | `noindex: bool` | From `.noindex()` |
 | `status: StatusCode` | The response's status: `meta.status == StatusCode::NOT_FOUND` on the 404 page. |
 | `path: String` | The request path, such as `/privacy`. For canonical URLs and current-link styling. |
-| `head: String` | Markup from a page's or nested layout's `.head(...)`, empty if none. The root layout must emit it. |
+| `head: Markup` | Markup from a page's or nested layout's `.head(...)`, empty if none. The root layout must emit it: `(&meta.head)`. |
 | `meta.get::<T>() -> Option<&T>` | A value the page gave with `.with(value)`, if any. See below. |
 | `meta.require::<T>() -> &T` | The same, for a value every page under the layout must give: panics if it did not. |
 
-The layouts run as a layer on `app::router()`, including its fallback (the 404 page).
+`Markup` is the framework's type for markup it has already rendered. Write it with
+`(children)` or `(&meta.head)` in `rsx!` and it is inserted as is; nothing else can build
+one, so no request data reaches a layout as unescaped markup by mistake.
+
+The layouts run as a layer on `app::router(&state)`, including its fallback (the 404 page).
 Routes you add to it afterwards in `main.rs` (`.route`, `.merge`, `.nest_service`) are not
 wrapped.
 
@@ -368,40 +397,45 @@ body and all.
 ```rust
 use sorta_next::prelude::*;
 
-pub fn layout(meta: &Meta, children: &str) -> String {
-    rsx! {
+pub fn layout(meta: &Meta, children: &Markup) -> impl Renderable {
+    rsx_borrow! {
         <!DOCTYPE html>
         <html lang="en">
             <head>
                 <title>(meta.title)</title>
                 <link rel="canonical" href={ "https://example.com" (meta.path) }>
-                (Raw::dangerously_create(&meta.head))
+                (&meta.head)
             </head>
-            <body><main>(Raw::dangerously_create(children))</main></body>
+            <body><main>(children)</main></body>
         </html>
     }
-    .render()
-    .into_inner()
 }
 ```
 
 A layout cannot take extra props from a page. A nested layout that needs something in
-`<head>` returns a `Layout` instead of a `String`; the markup is appended to `meta.head`
-after the page's own:
+`<head>` returns a `Layout` instead; the markup is appended to `meta.head` after the page's
+own:
 
 ```rust
-pub fn layout(meta: &Meta, children: &str) -> Layout {
-    Layout::new(rsx! { <article>(Raw::dangerously_create(children))</article> })
+pub fn layout(meta: &Meta, children: &Markup) -> Layout {
+    Layout::new(rsx_borrow! { <article>(children)</article> })
         .head(rsx! { <link rel="stylesheet" href="/docs.css"> })
 }
 ```
+
+**What a layout reads decides `.prerender()`.** A layout runs for every page under it, so what
+it reads is part of each of those pages. A layout that reads the request (`meta.path` is
+fine, since a page is one path), the clock, an environment variable or a `static` that
+changes while the server runs makes its pages differ between requests: none of them may
+be `.prerender()`ed. One that reads only constants, or settings fixed before export (the
+origin, the year at export time), is safe, and the export freezes them (see Static pages).
 
 To share a wrapper between pages without changing their URLs, put them in a group: a
 directory named in parentheses, such as `(policy)`, with its own `layout.rs`.
 
 ### Data for layouts
 
-A layout is a plain function: it sees only `Meta` and the HTML. A page hands it anything
+A layout is a plain function: it sees only `Meta` and the markup. A page hands it anything
 else through `.with(value)`, stored by type; the layout reads it with `meta.get::<T>()`.
 Use a type of your own for each thing, so values cannot clash; a later `.with` of the same
 type replaces the earlier one. Any `Clone + Send + Sync + 'static` type works.
@@ -551,7 +585,8 @@ HTML tags, with these differences from HTML and JSX:
 | `` `<X>` needs children `` / `` does not take children `` | | Write `<X>...</X>`, or `<X />`. |
 | `no method named `p` found for struct `XBuilder`` | Unknown prop | Check the component's parameters; the compiler suggests the nearest name. |
 | `` `<p>` is never closed `` / `` is not closed: found `</div>` `` | | Close the tag. Only void elements (`<br>`, `<input>`, `<meta>`...) may stay open. |
-| `` the trait `IntoHtml` is not implemented for `impl Renderable` `` at `Page::new` | The body comes from a function returning `impl Renderable` | Render it: `Page::new("Title", body().render())`. An `rsx!` block written in place needs nothing. |
+| A page shows its HTML as visible text (`&lt;p&gt;...`) | A `String` of markup went to `Page::new`, `.head` or `(...)`: strings are text, and escaped | Pass an `rsx!` block, or wrap trusted markup in `Raw::dangerously_create(html)`. |
+| ``expected `&Markup`, found `&str` `` (or `String` returned) from `layout` | A layout still has the 0.0.1 signature | `pub fn layout(meta: &Meta, children: &Markup) -> impl Renderable`, and write `(children)`, `(&meta.head)`. |
 | `` `{` is not valid here `` | JSX habit, or `if`/`for` without `@` | `(expr)` for a value; `@if`, `@for`, `@match` for control flow. |
 | Two links, buttons, or a label and its field touch with no gap in the browser | `rsx!` keeps no whitespace between elements | Write `" "` between them: `</button> " " <a ...>`. Not `&nbsp;`, which stops them wrapping. |
 | `` a `<script>` without `src` ... is inline script `` | Code or an import map inline | Move the code to `scripts/name.js`; write `<script type="module" src=(crate::scripts::NAME)></script>`. Inline JSON data: `type="application/json"` or `"application/ld+json"`. |
@@ -573,6 +608,8 @@ HTML tags, with these differences from HTML and JSX:
 | `cannot find value `FOO` in module `scripts`` | No `scripts/foo.js`, or the name is spelled differently | The constant is the file's path, upper-cased, with `_` for `/`, `-` and `.`: `scripts/forms/enhance-form.js` is `FORMS_ENHANCE_FORM`. |
 | A test panics: `GET /x answered with a `Page` that no layout wrapped` | A route in `main.rs` returned a `Page` (often `not_found()`) | Move the handler into `src/app/.../page.rs` returning `Response`; see "A page that may not exist". |
 | `cannot find type `AppState` in the crate root` | | Define `pub struct AppState` in `main.rs`. |
+| ``sorta-next-build: the generated routes call `::sorta_next` ...`` | `sorta-next` missing from `[dependencies]`, or renamed | Add `sorta-next = "0.1"` under its own name. |
+| `` this function takes 1 argument but 0 arguments were supplied `` at `app::router()` | 0.0.1 call | `app::router(&state)`. |
 | ``sorta-next-build: the crate `x` has no .../src/app folder`` | `build.rs` calls `generate()` before `src/app` exists | Create `src/app` with a `page.rs`. |
 | A test panics: ``the page at /x gave no `my_site::Shell`, which its layout requires`` | The page forgot `.with(Shell { ... })` | Add `.with(...)` to that page's `Page`. |
 | `tailwindcss not found` | | `just setup` in the workspace root. |
@@ -593,7 +630,7 @@ use sorta_next::prelude::*;
 
 #[allow(non_upper_case_globals)]
 pub trait HtmxAttributes: GlobalAttributes {
-    const hx_get: sorta_next::hypertext::validation::Attribute = sorta_next::hypertext::validation::Attribute;
+    const hx_get: sorta_next::Attribute = sorta_next::Attribute;
 }
 impl<T: GlobalAttributes> HtmxAttributes for T {}
 ```
@@ -601,11 +638,12 @@ impl<T: GlobalAttributes> HtmxAttributes for T {}
 ## Everything else is axum
 
 ```rust
-let router = app::router()                       // the generated pages
+let state = AppState { ... };
+let router = app::router(&state)                 // the generated pages
     .route("/contact", post(contact))            // a form: a plain handler
     .nest_service("/assets", ServeDir::new(...)) // a folder of static files
     .route_service("/favicon.ico", ServeFile::new(...)) // one file at a root URL
-    .with_state(AppState { ... });
+    .with_state(state);
 ```
 
 `crate::AppState` must exist, since the generated router is a `Router<AppState>`. It holds
@@ -642,7 +680,15 @@ fn every_fixed_page_is_listed_or_unlisted() {
   it until its entry goes.
 - The table's order is the sitemap's. Pages with parameters (`/blog/[slug]`) are added from
   their data in the handler, after the table.
-- `/sitemap.xml` is a plain route in `main.rs`; `robots.txt` names it.
+- `/sitemap.xml` is a plain route in `main.rs`; `robots.txt` names it. To have both written
+  by `export` and served from the export, list them (see "Files besides pages").
+- A list that only a test reads is dead code in the binary, and `-D warnings` stops the
+  build on it. Mark it so it is used in tests only:
+
+  ```rust
+  #[cfg_attr(not(test), allow(dead_code))]
+  pub const UNLISTED: &[&str] = &["/manage"];
+  ```
 
 ## Scripts
 
@@ -713,12 +759,16 @@ the handler, which may re-render the form with errors.
   `app::FIXED_PATHS` (each `page.rs` without a `[param]` or `[...rest]` segment) and writes
   each response marked `.prerender()` as `<dir>/<path>/index.html` (`/` is
   `<dir>/index.html`), with `index.html.br` (brotli 11) and `index.html.gz` (gzip 9) beside
-  it. It prints one line per page, `exported` or `skipped`. A marked page that does not
+  it. It prints one line per file, `exported` or `skipped`. A marked page that does not
   answer 200 is an error, and nothing is changed. The directory ends up holding this export
   only: an earlier export's files are deleted, and a directory that is not empty and has no
   `.sorta-next-export` file (so no export wrote it) is refused.
 - **Serve:** with `SORTA_NEXT_EXPORT_DIR=<dir>`, `router()` wraps the site in
-  `sorta_next::exported::serve`. It scans `<dir>` once at startup. A GET or HEAD for an exported
+  `sorta_next::exported::serve(site, dir)`, which panics at startup on a bad directory. To
+  handle that yourself (log and exit, say) and to learn what is served, open it first:
+  `Dir::open(dir)?` returns an `io::Result`, and the `Dir` has `path()`, `paths()`, `len()`
+  and `is_empty()` for a startup line (`serving 14 exported files from /srv/export`), then
+  `dir.serve(site)`. It scans `<dir>` once at startup. A GET or HEAD for an exported
   path (query string ignored) gets the file: brotli, gzip or plain HTML by `Accept-Encoding`,
   with `content-length`, `vary`, `etag` (per encoding), `last-modified`, and `304` for a
   matching `If-None-Match`, or, without one, an `If-Modified-Since` no older than the file.
@@ -735,11 +785,27 @@ the handler, which may re-render the form with errors.
 - **After changing a prerendered page**, export again and restart the server: the files are
   what is served, and the index is read only at startup.
 - **Compression:** `.layer(sorta_next::compression())` in `router()` compresses rendered
-  responses with brotli or gzip at the *fastest* level, which keeps memory per concurrent
-  response small. It never re-compresses an exported file or an asset, and skips images,
-  fonts, video and audio (already compressed), so it is safe as a layer over the whole
-  site, `ServeDir` of media included. For another level, build
-  `tower_http::compression::CompressionLayer` yourself with `.quality(...)`.
+  responses with brotli or gzip. The brotli quality is 4. It never re-compresses an exported
+  file or an asset (they carry their own encodings), and skips images, fonts, video, audio,
+  ranges, and anything already encoded, so it is safe as one layer over the whole site, a
+  `ServeDir` of media included (`crates/sorta-next/tests/compression.rs` serves css, mp4,
+  woff2, a range request and a `.gz` file through one). For another quality:
+  `sorta_next::compression_level(q)` (0 to 11). Measured on the calendar example (macOS,
+  a 50-request burst, brotli with tower-http's fixed 4 MiB window):
+
+  | Quality | `/` bytes | Peak extra memory, 50 at once |
+  |---|---|---|
+  | 0 (tower-http's "fastest") | 4911 | 9 MB |
+  | 4 (default) | 4097 | 16 MB |
+  | 5 | 3785 | 24 MB |
+  | 6 | 3769 | 38 MB |
+  | 11 | 3417 | 30 MB |
+
+  Quality 4 is about 17% smaller than 0 and takes more than half of the way to 11 for under
+  twice the memory. Qualities 2 and 3 are the worst for memory here (the window is fixed at
+  22 bits by tower-http), so avoid them. Quality 11 is for files compressed once, as
+  export and the assets do. Not measured: Linux, or behind a CDN that recompresses (see
+  below).
 - **Caching headers** are the site's policy, not the framework's: the framework sets
   `cache-control` only on hashed assets (`immutable`). For pages, add one layer, outermost,
   after `exported::serve`, so it covers a page whether it is rendered or answered from a
@@ -753,9 +819,40 @@ the handler, which may re-render the form with errors.
   `if_not_present` keeps the assets' `immutable` and anything a page set itself with
   `.header(...)`. A rendered page has a weak `ETag` and no `Last-Modified`; an exported one
   has a strong `ETag` and `Last-Modified`.
+- **Files besides pages:** `export(site(), routes, dir)` takes `Routes`:
+  `Routes::new(app::FIXED_PATHS).file("/robots.txt").file("/sitemap.xml")`. A file route is
+  fetched like a page and written as it answers, with its `content-type` recorded, so
+  `exported::serve` answers it the same way (`.br`/`.gz` copies are written when smaller).
+  A file must answer 200, and a path that is also a page is an error. `security.txt` under
+  `/.well-known/` works the same. `examples/calendar/src/main.rs` is the example.
 - **Tests:** export into a `tempfile::tempdir()` and wrap `crate::router()` in
   `sorta_next::exported::serve` yourself, as `examples/notes/src/tests.rs` does; do not set the
   environment variable in a test.
+
+### Running behind your own serving layers
+
+The pages set `content-type`, a weak `ETag` (not on `no-store` pages), `vary: accept-encoding`
+when compressed, and what `.header(...)` adds. They set no `cache-control` (add one layer,
+above), no security headers, no `content-length` on compressed bodies. Order, outermost
+first, which is the order `.layer` calls are written last to first:
+
+1. headers and caching policy (`SetResponseHeaderLayer`), tracing, limits;
+2. `compression()`, so it sees every answer, files from `ServeDir` included;
+3. `validators()`, for the routes you added outside `src/app`;
+4. `exported::serve`, when used (it answers from files and passes the rest on);
+5. the router: `app::router(&state)` and your routes.
+
+When a folder is served at the root with the pages as the fallback, turn off the redirect
+`ServeDir` makes for a folder without a trailing slash, or `/docs` becomes `/docs/` before a
+page can answer:
+
+```rust
+let files = ServeDir::new("static").redirect_to_trailing_slash(false).fallback(pages);
+```
+
+If a duplicate of tower-http shows up in `cargo tree -d` (a different major pulled by an HTTP
+client such as reqwest), it is the client's own dependency and not the framework's: it only
+matters if you pass types between them.
 
 ## A page as bytes at startup
 
@@ -765,15 +862,18 @@ the router in-process (every layout, the validator, nothing on the network) and 
 `Fetched { status, headers, extensions, body }`, the body as `Bytes`.
 
 Render them after `with_state`, and hand the bytes to the layer that sends them, as that
-layer's own state. They never go into `AppState`: the pages need the state to render, so a
+layer's own state. A page can come with its headers: `sorta_next::fetch_request(&pages,
+request)` sends any `Request<Body>` (an `Accept-Language`, a cookie) and returns the same
+`Fetched`, whose `headers` you copy to the answer you send. `fetch(&pages, path)` is a GET
+with none. They never go into `AppState`: the pages need the state to render, so a
 state that holds their output can only be filled in after the router exists (a `OnceLock`,
 a second startup phase, async test helpers).
 
 ```rust
 // main.rs. src/app/too-many-requests/page.rs is a page like any other; it may read the state.
 async fn site(state: AppState) -> axum::Router {
-    let pages = app::router().with_state(state.clone());
-    let too_many = sorta_next::fetch(&pages, "/too-many-requests").await.body;
+    let pages = app::router(&state).with_state(state.clone());
+    let too_many = sorta_next::fetch(&pages, "/too-many-requests").await.body; // `Bytes`; `.text()` for a String
     pages
         .merge(api::router().with_state(state))
         .layer(axum::middleware::from_fn_with_state(too_many, rate_limit))   // the bytes are its state
@@ -825,20 +925,20 @@ use sorta_next::testing::{get, internal_links, post_form, pretty, send};
 async fn privacy() {
     let page = get(&crate::router(), "/privacy").await;   // in-process: no port, no server
     assert_eq!(page.status, axum::http::StatusCode::OK);
-    insta::assert_snapshot!("privacy", pretty(&page.body));
+    insta::assert_snapshot!("privacy", pretty(&page.text()));
 }
 ```
 
 | Helper | |
 |---|---|
-| `get(&router, path)` | Sends a GET through the router (as `sorta_next::fetch`). Returns `Rendered { status, headers, body }`. Redirects are not followed: check `status` and `headers["location"]`. |
+| `get(&router, path)` | Sends a GET through the router (as `sorta_next::fetch`). Returns `Fetched { status, headers, extensions, body }` (the body is `Bytes`; `.text()` is the string). Redirects are not followed: check `status` and `headers["location"]`. |
 | `post_form(&router, path, &[("title", "Hi")])` | Posts the fields as an HTML form would. |
 | `send(&router, request)` | Any `axum::http::Request<axum::body::Body>`: a cookie, a header, JSON. `Request::get("/admin").header("cookie", "admin=1").body(Body::empty()).unwrap()` |
 | `pretty(html)` | The HTML with one tag per line, for readable snapshot diffs. Changes nothing else. |
 | `internal_links(html)` | Every `href`, `src` and `srcset` URL starting with `/`, deduplicated, in order. |
 
 `get`, `post_form` and `send` panic when the answer is a `Page` that did not come through
-`app::router()` (a `Page` from a route in `main.rs`, which a browser would get without its
+`app::router(&state)` (a `Page` from a route in `main.rs`, which a browser would get without its
 layout), naming the method and path. Pages from a site with no `layout.rs` at all are fine:
 the check is that the page went through the generated router, not that a layout exists.
 
@@ -947,13 +1047,18 @@ token or SSH key with `net.git-fetch-with-cli = true`).
 
 ## The rsx fork and hypertext
 
-`rsx!` and `maud!` come from `crates/sorta-next-rsx`, a fork of `hypertext-macros` 0.12.1:
-components built through a checked builder; errors for unclosed tags, `{...}`, `[...]` on a
-prop and inline script; and generated paths through `::sorta_next::__private::hypertext`,
-so sites need no `hypertext` dependency. `crates/sorta-next-rsx/hypertext-macros-0.12.1.patch`
+`rsx!` and `rsx_borrow!` come from `crates/sorta-next-rsx`, a fork of `hypertext-macros`
+0.12.1: components built through a checked builder; errors for unclosed tags, `{...}`,
+`[...]` on a prop and inline script; and generated paths through
+`::sorta_next::__private::hypertext`, so sites need no `hypertext` dependency. Only
+`rsx!`, `rsx_borrow!` and the `Renderable` derive are exported; upstream's `maud!`,
+`attribute!` and `*_static!` are gone. `crates/sorta-next-rsx/hypertext-macros-0.12.1.patch`
 is the whole difference from upstream. The runtime is the unmodified `hypertext` crate,
 pinned to `=0.12.1` in `crates/sorta-next/Cargo.toml` (the generated code calls its
-macro-facing items), and re-exported as `sorta_next::hypertext`.
+macro-facing items). A site meets hypertext only through the prelude: `Renderable` (a
+component returns `impl Renderable`), `Raw`, `Rendered`, the attribute traits (to declare a
+custom attribute) and `sorta_next::Attribute`. The crate itself is not re-exported, so a
+hypertext bump changes that list only if one of these items does.
 
 - After editing `crates/sorta-next-rsx/src`, run `just rsx-diff` to rewrite the patch file.
 - To move to a new hypertext release: `just rsx-refork <version>` rebuilds the fork's

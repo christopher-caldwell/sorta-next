@@ -1,6 +1,6 @@
 # sorta-next-rsx
 
-The `rsx!` and `maud!` macros of [sorta-next](https://crates.io/crates/sorta-next). Use
+The `rsx!` and `rsx_borrow!` macros of [sorta-next](https://crates.io/crates/sorta-next). Use
 them through `sorta_next::prelude`, not directly: the generated code calls into the
 `hypertext` runtime through `sorta_next`, and compiles only in a crate that depends on it.
 

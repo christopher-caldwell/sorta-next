@@ -22,14 +22,14 @@ fn stylesheet() -> &'static [Asset] {
     br.write_all(CSS.as_bytes()).unwrap();
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
     gz.write_all(CSS.as_bytes()).unwrap();
-    Box::leak(Box::new([Asset {
-        path: "/styles.0123456789.css",
-        content_type: "text/css; charset=utf-8",
-        identity: CSS.as_bytes(),
-        br: leak(br.into_inner()),
-        gzip: leak(gz.finish().unwrap()),
-        etag: "0123456789abcdef",
-    }]))
+    Box::leak(Box::new([sorta_next::__private::asset(
+        "/styles.0123456789.css",
+        "text/css; charset=utf-8",
+        CSS.as_bytes(),
+        leak(br.into_inner()),
+        leak(gz.finish().unwrap()),
+        "0123456789abcdef",
+    )]))
 }
 
 async fn send(router: &Router, method: Method, headers: &[(&str, &str)]) -> (StatusCode, HeaderMap, Vec<u8>) {

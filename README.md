@@ -20,7 +20,7 @@ The docs are written so an LLM can author a site and a person can review it:
 
 Source: <https://github.com/christopher-caldwell/sorta-next>.
 
-0.0.1. Used by two ported sites, but the API may change in any release before 0.1.
+0.1.0. Used by ported sites; the API is meant to hold now, and a breaking change will say so in CHANGELOG.
 Rust 1.88 or later.
 
 ## Quick start
@@ -28,12 +28,12 @@ Rust 1.88 or later.
 ```toml
 # Cargo.toml
 [dependencies]
-sorta-next = "0.0.1"
+sorta-next = "0.1"
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [build-dependencies]
-sorta-next-build = "0.0.1"
+sorta-next-build = "0.1"
 ```
 
 ```rust
@@ -48,7 +48,8 @@ pub struct AppState;
 #[tokio::main]
 async fn main() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:4020").await.unwrap();
-    axum::serve(listener, app::router().with_state(AppState)).await.unwrap();
+    let state = AppState;
+    axum::serve(listener, app::router(&state).with_state(state)).await.unwrap();
 }
 
 // src/app/page.rs: the page at /
@@ -67,7 +68,7 @@ pub async fn page() -> Page {
 `cargo run`, then open <http://127.0.0.1:4020>. Add a `src/app/layout.rs` for the
 document around every page, more folders with a `page.rs` for more URLs, and see
 [CONVENTIONS.md](CONVENTIONS.md), "Starting a site", for styles, scripts, export and tests.
-Before 0.0.1 is on crates.io, depend on a checkout by path (CONVENTIONS, "From a local
+Before 0.1.0 is on crates.io, depend on a checkout by path (CONVENTIONS, "From a local
 checkout").
 
 ## Examples
@@ -88,7 +89,7 @@ Run one with `just setup` (once; fetches the Tailwind binary) and `cargo run -p 
 | `sorta-next` | The runtime: `Page`, `Layout`, the prelude, assets, export, testing. |
 | `sorta-next-build` | For `build.rs`: the router from `src/app`, the stylesheet, the scripts. |
 | `sorta-next-macros` | `#[component]`. |
-| `sorta-next-rsx` | `rsx!` and `maud!`: a fork of [hypertext](https://crates.io/crates/hypertext)'s macros. |
+| `sorta-next-rsx` | `rsx!`: a fork of [hypertext](https://crates.io/crates/hypertext)'s macros. |
 
 A site depends on the first two; the others come with them.
 

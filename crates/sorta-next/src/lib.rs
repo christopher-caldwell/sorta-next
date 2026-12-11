@@ -18,7 +18,7 @@
 //!   `.prerender()` pages to files at build time, and serving those files.
 //! - [`fetch()`] and `testing`: requests through the router in-process.
 //!
-//! Status: 0.0.1. The API may change in any release before 0.1.
+//! Status: 0.1.0.
 //!
 //! # Features
 //!
@@ -192,7 +192,7 @@ pub mod __private {
 ///
 /// Only the framework makes one, so nothing a site holds as a `String` (a name from a form, a
 /// header) can become markup by passing through a layout. To write HTML you trust yourself
-/// (a Markdown renderer's output, a stored fragment) use [`Raw::dangerously_create`], where a
+/// (a Markdown renderer's output, a stored fragment) use `Raw::dangerously_create`, where a
 /// reviewer can see it.
 #[derive(Clone, Debug, Default)]
 pub struct Markup(hypertext::Raw<String>);

@@ -4,6 +4,16 @@ Advice for moving an Astro or Next site onto sorta-next, from porting a 23-page 
 Nothing here is a framework feature: sorta-next has none for migration. Everything the port
 uses is the ordinary API in [CONVENTIONS.md](CONVENTIONS.md); read that first.
 
+## From the copied `pages` crates
+
+A site that copied the early `pages` crates into its own repository (a local `pages` and
+`pages-macros`, a `[patch]` for hypertext) drops them: depend on `sorta-next` and
+`sorta-next-build` as in CONVENTIONS, delete the copies and the `[patch]`, and change
+`use pages::...` to `use sorta_next::prelude::*`. What the copies had by hand now exists: the
+validator layer is `sorta_next::validators()`, compression is `sorta_next::compression()`,
+and a page rendered at startup is `sorta_next::fetch` / `fetch_request`. Then follow
+"Upgrading from 0.0.1 to 0.1.0" below, which applies to the first published release.
+
 ## Before you start
 
 - **Keep the old build.** Build the old site once (`astro build`, `next build` with static
@@ -43,7 +53,7 @@ uses is the ordinary API in [CONVENTIONS.md](CONVENTIONS.md); read that first.
 | Scripts bundled per component | One ES module per component in `scripts/`, rendered by the component as `<script type="module" src=(crate::scripts::NAME)>` |
 | A build-time year in the footer | Computed in the layout per request, or a constant |
 | Layout data every page must pass (the asset tags for its kind of page) | `.with(value)` on each page, read with `meta.require::<T>()`, so a page that forgets it fails its tests |
-| A validator middleware (weak `ETag`, 304) around the rendered pages | Delete it: `app::router()` gives every 200 page one, after the layouts |
+| A validator middleware (weak `ETag`, 304) around the rendered pages | Delete it for routes under `src/app`: `app::router(&state)` gives every 200 GET answer one, after the layouts. For routes you add yourself (`robots.txt`, a sitemap, a `ServeDir`), `.layer(sorta_next::validators())` gives them the same |
 | `not_kept(response)` / a header set on the `Response` | `.header(header::CACHE_CONTROL, "private, no-store")` on the `Page` |
 | A route layer on one page or section (`.route(...).layer(...)`) | A `middleware.rs` in that page's folder (CONVENTIONS, "Guards"); an auth check stays an extractor |
 | A page rendered to a string at startup (a 429 or a fallback 404), kept in the app state | A `page.rs` for it, fetched once with `sorta_next::fetch(&router, path)` after `with_state`; the bytes become the limiter's or fallback's own state, not a field of the app state (CONVENTIONS, "A page as bytes at startup") |
@@ -114,7 +124,7 @@ instead"). The rest of this section is for the first way.
 
 Run every check against the old build and the new server side by side.
 
-1. **Markup.** Dump every page (a test that writes `get(&router(), path).body` to files) and
+1. **Markup.** Dump every page (a test that writes `get(&router(), path).text()` to files) and
    diff against the old build's HTML after normalising what is expected to differ:
    framework attributes (`data-astro-cid-*`), asset URLs, entity spelling (`&#39;` vs
    `'`), whitespace at text edges, and the scope classes you added. The rest should be
@@ -140,7 +150,7 @@ Run every check against the old build and the new server side by side.
 
 ## What will differ, and is fine
 
-- **Dynamic pages are compressed per request**, at the fastest level, with
+- **Dynamic pages are compressed per request**, at brotli quality 4 (`compression_level` picks another), with
   `transfer-encoding: chunked` and no `content-length`, where the old build served
   precompressed files. Pages marked `.prerender()` and exported are served from
   precompressed files again.
@@ -152,3 +162,88 @@ Run every check against the old build and the new server side by side.
   Purge any CDN after the cut-over.
 - **Empty attributes** are written `value=""` where the old build may have written `value`:
   the same to a browser.
+
+## Upgrading from 0.0.1 to 0.1.0
+
+Every breaking change, in the order you will meet them. Each can be applied by search and
+replace plus `cargo check -p <site>`; the compiler names what is left.
+
+1. **Versions.** `sorta-next = "0.1"`, `sorta-next-build = "0.1"` (and in `[dev-dependencies]`).
+   Remove any `hypertext`, `sorta-next-rsx` or `[patch]` entry; a site never needed them.
+2. **`app::router()` takes the state.**
+   ```rust
+   // before
+   app::router().merge(...).with_state(AppState {})
+   // after
+   let state = AppState {};
+   app::router(&state).merge(...).with_state(state)
+   ```
+   A site that builds the router in several places (tests, `site()`) changes each call.
+3. **`middleware.rs` takes the state.**
+   ```rust
+   // before
+   pub fn middleware(router: Router<AppState>) -> Router<AppState> { ... }
+   // after
+   pub fn middleware(router: Router<AppState>, _state: &AppState) -> Router<AppState> { ... }
+   ```
+   (name it `state` and use `from_fn_with_state(state.clone(), f)` if a layer needs it).
+4. **Layouts take `&Markup` and return `impl Renderable`.**
+   ```rust
+   // before
+   pub fn layout(meta: &Meta, children: &str) -> String {
+       rsx! { <head>(Raw::dangerously_create(&meta.head))</head>
+              <main>(Raw::dangerously_create(children))</main> }.render().into_inner()
+   }
+   // after
+   pub fn layout(meta: &Meta, children: &Markup) -> impl Renderable {
+       rsx_borrow! { <head>(&meta.head)</head> <main>(children)</main> }
+   }
+   ```
+   A nested layout that returned `Layout` keeps returning it: `Layout::new(rsx_borrow! { ... })`.
+   `meta.head` is a `Markup`, no longer a `String`; format it with `(&meta.head)`. Code
+   that built a `String` from `children` (`format!("<div>{children}</div>")`) becomes an
+   `rsx_borrow!` block. `Markup` has `is_empty()` and nothing else: there is no way to get
+   a `&str` out, on purpose.
+5. **Text given as markup is escaped now.** `Page::new`, `Page::head` and `Layout::new` take
+   `impl Renderable`, not `impl IntoHtml`, and a `String` is text.
+   ```rust
+   // before
+   Page::new("Post", html_string)                 // markup, unescaped
+   Page::new("Hi", body().render())               // the .render() was needed for impl Renderable
+   // after
+   Page::new("Post", Raw::dangerously_create(html_string))   // trusted markup, said so
+   Page::new("Hi", body())                                    // no .render()
+   ```
+   Search for `Page::new(`, `.head(` and `Layout::new(` whose argument is a `String`, `&str`
+   or `format!`. Pages that already passed `rsx!` blocks change nothing. `IntoHtml` is gone from
+   the prelude.
+6. **`maud!` and friends are gone.** `maud!`, `maud_borrow!`, `*_static!`, `attribute!` and
+   upstream's `#[component]` are removed; only `rsx!` and `rsx_borrow!` exist. Rewrite a
+   `maud!` block as `rsx!` (CONVENTIONS, "rsx syntax").
+7. **`sorta_next::hypertext` is gone.** `sorta_next::hypertext::validation::Attribute` is
+   `sorta_next::Attribute`. Everything else a site used is in `sorta_next::prelude::*`.
+8. **`Fetched` and `testing::Rendered` are one type.** `get`, `post_form`, `send` and
+   `fetch` return `Fetched { status, headers, extensions, body: Bytes }`.
+   ```rust
+   // before                      // after
+   page.body                      page.text()          // a String
+   fetch(&r, p).await.body        fetch(&r, p).await.text()   // or keep the Bytes
+   ```
+9. **`exported` shrank.** Only `serve`, `Dir` and `Exported` remain. Delete uses of `Index`,
+   `Entry`, `key`, `page_dir`, `serve_index` and `MARKER_FILE`. `export::Report`, `Written`,
+   `Skipped` and `Error` are `#[non_exhaustive]`: matching on one needs a `_` arm, and
+   `Written { html, br, gz }` is `Written { path, file, bytes, br: Option<usize>, gz: Option<usize> }`.
+   `export(router, app::FIXED_PATHS, dir)` is unchanged.
+10. **`Meta`, `assets::Asset`, `Fetched`, `Written` and `Skipped` are `#[non_exhaustive]`.**
+    A site constructs none of them (a test that built a `Meta` by struct literal renders a
+    page through the router instead, as `get` does). A struct pattern needs `..`.
+11. **`with_layout` and the asset constructor moved to `__private`.** Generated code only;
+    a site that called `sorta_next::with_layout` by hand calls nothing: use a `layout.rs`.
+12. **`sorta_next_build::generate_from` is private.** Call `generate()` from `build.rs`.
+13. **The validator covers every 200 GET/HEAD answer under `src/app`**, not only a `Page`
+    (JSON and file answers get a weak `ETag` now), and no longer a POST's answer. Nothing to
+    change unless a test asserted the absence of an `etag`.
+14. **`compression()` is quality 4**, not the fastest. Nothing to change; call
+    `compression_level(0)` to keep the old size/CPU trade. A site that built its own
+    `CompressionLayer` for a `ServeDir` can drop it: one `compression()` over everything is
+    enough.

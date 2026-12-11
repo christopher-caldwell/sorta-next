@@ -12,5 +12,5 @@ repository = "https://github.com/christopher-caldwell/sorta-next"
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 serde = { version = "1", features = ["derive"] }
-sorta-next = { path = "crates/sorta-next", version = "0.0.1" }
-sorta-next-build = { path = "crates/sorta-next-build", version = "0.0.1" }
+sorta-next = { path = "crates/sorta-next", version = "0.1.0" }
+sorta-next-build = { path = "crates/sorta-next-build", version = "0.1.0" }
