@@ -73,27 +73,24 @@ async fn scripts_are_served_precompressed_under_one_hashed_prefix() {
     assert!(get(&router, crate::scripts::BOOKING).await.text().contains(r#"from"./picker.js""#));
 }
 
-/// The sitemap recipe (CONVENTIONS, "Sitemaps"): every page without a parameter is listed or
-/// deliberately unlisted, never both, and everything listed is a page.
-#[test]
-fn every_fixed_page_is_listed_or_unlisted() {
-    use crate::sitemap::{LISTED, UNLISTED};
-    let listed: Vec<&str> = LISTED.iter().map(|entry| entry.path).collect();
-    for path in crate::app::FIXED_PATHS {
-        let decided = listed.contains(path) as u8 + UNLISTED.contains(path) as u8;
-        assert_eq!(decided, 1, "{path}: put it in exactly one of sitemap::LISTED and sitemap::UNLISTED");
-    }
-    for path in listed.iter().chain(UNLISTED) {
-        assert!(crate::app::FIXED_PATHS.contains(path), "{path} is in the sitemap tables but is not a page");
-    }
-}
-
+/// The sitemap lists every fixed page that answers 200 and is not `noindex`: no table to keep.
+/// `/manage` is `noindex`, so it is left out by the framework.
 #[tokio::test]
 async fn sitemap_xml() {
     let sitemap = get(&crate::router(), "/sitemap.xml").await;
     assert_eq!(sitemap.status, StatusCode::OK);
     assert_eq!(sitemap.headers[header::CONTENT_TYPE], "application/xml; charset=utf-8");
     insta::assert_snapshot!("sitemap", sitemap.text());
+    assert!(!sitemap.text().contains("/manage"));
+}
+
+#[tokio::test]
+async fn security_txt() {
+    let txt = get(&crate::router(), "/.well-known/security.txt").await;
+    assert_eq!(txt.status, StatusCode::OK);
+    let text = txt.text();
+    assert!(text.starts_with("Contact: mailto:"), "{text}");
+    assert!(text.contains("Expires: 20") && text.ends_with("/.well-known/security.txt\n"), "{text}");
 }
 
 #[tokio::test]
@@ -135,9 +132,11 @@ async fn internal_links_resolve() {
 async fn content_pages_are_exported_and_served_from_files() {
     assert_eq!(crate::app::FIXED_PATHS, ["/", "/manage", "/privacy", "/sms-terms"]);
     let dir = tempfile::tempdir().unwrap();
-    let report = sorta_next::export::export(crate::site(), crate::export_routes(), dir.path()).await.unwrap();
+    let report = sorta_next::export::export(crate::site(), crate::app::FIXED_PATHS, dir.path()).await.unwrap();
     assert_eq!(report.written.len(), 6, "four pages and two files:\n{report}");
     assert!(report.skipped.is_empty(), "{report}");
+    // security.txt reads the clock: not written, still answered per request.
+    assert!(!dir.path().join(".well-known").exists());
 
     let router = sorta_next::exported::serve(crate::site(), dir.path());
     for path in crate::app::FIXED_PATHS {

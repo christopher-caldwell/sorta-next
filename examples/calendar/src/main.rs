@@ -1,11 +1,9 @@
 //! Yours, not generated. The pages are one `Router`; everything else is ordinary axum.
 
-use axum::{http::header, routing::get};
 use tower_http::services::{ServeDir, ServeFile};
 
 mod components;
 mod constants;
-mod sitemap;
 #[cfg(test)]
 mod tests;
 
@@ -28,13 +26,6 @@ mod scripts {
 #[derive(Clone)]
 pub struct AppState {}
 
-async fn robots() -> ([(header::HeaderName, &'static str); 1], String) {
-    (
-        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-        format!("User-agent: *\nDisallow: /api/\n\nSitemap: {}/sitemap.xml\n", constants::SITE_ORIGIN),
-    )
-}
-
 /// Every route, rendered: the generated pages plus everything else, with state applied and
 /// rendered pages compressed. `export` renders from it.
 fn site() -> axum::Router {
@@ -43,16 +34,21 @@ fn site() -> axum::Router {
     let mut router = app::router(&state)
         .merge(sorta_next::assets::routes(styles::ASSETS))
         .merge(sorta_next::assets::routes(scripts::ASSETS))
-        .route("/robots.txt", get(robots))
-        .route("/sitemap.xml", get(sitemap::sitemap))
         // Files in examples/calendar/static are served under /assets.
         .nest_service("/assets", ServeDir::new(static_dir));
     for file in ["favicon-32.png", "favicon-192.png", "apple-touch-icon.png", "favicon.ico", "og-image.png"] {
         router = router.route_service(&format!("/{file}"), ServeFile::new(format!("{static_dir}/{file}")));
     }
+    // robots.txt, sitemap.xml and security.txt, from the site's facts: the sitemap lists the
+    // fixed pages that are not `noindex` (so not `/manage`). Added around the whole router, so
+    // a route of the site's own at one of those paths would win.
+    let router = app::crawl(constants::SITE_ORIGIN)
+        .disallow("/api/")
+        .security(constants::BUSINESS.contact_email)
+        .install(router.with_state(state));
     // The routes added above are not pages: `validators()` gives them the weak ETag and 304 the
     // pages get. Outside it, compression.
-    router.with_state(state).layer(sorta_next::validators()).layer(sorta_next::compression())
+    router.layer(sorta_next::validators()).layer(sorta_next::compression())
 }
 
 /// What `main` serves and the tests call: [`site`], plus the exported pages answered from
@@ -91,17 +87,12 @@ async fn serve() {
     axum::serve(listener, router()).await.unwrap();
 }
 
-/// What `calendar export` writes: every page marked `.prerender()`, and the two text routes,
-/// so they are answered from files too.
-fn export_routes() -> sorta_next::export::Routes {
-    sorta_next::export::Routes::new(app::FIXED_PATHS).file("/robots.txt").file("/sitemap.xml")
-}
-
-/// `calendar export <dir>`: renders [`export_routes`] into `<dir>`. Uses
+/// `calendar export <dir>`: renders every page marked `.prerender()`, plus `robots.txt` and
+/// `sitemap.xml` (`security.txt` reads the clock and stays rendered per request), into `<dir>`. Uses
 /// [`site`], not [`router`], so it works with `SORTA_NEXT_EXPORT_DIR` already set to `<dir>`
 /// before the first export (as in a Dockerfile).
 async fn export(dir: &str) {
-    match sorta_next::export::export(site(), export_routes(), std::path::Path::new(dir)).await {
+    match sorta_next::export::export(site(), app::FIXED_PATHS, std::path::Path::new(dir)).await {
         Ok(report) => print!("{report}"),
         Err(error) => {
             eprintln!("calendar export: {error}");

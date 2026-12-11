@@ -47,4 +47,8 @@ css="$(grep -o 'href="/[^"]*\.css"' <<<"$body" | head -1 | cut -d'"' -f2)"
 curl --silent --fail --output /dev/null "http://127.0.0.1:$port$css" || { echo "acceptance: $css not served" >&2; exit 1; }
 curl --silent --fail "http://127.0.0.1:$port/about" | grep -q 'nothing but sorta-next' \
     || { echo "acceptance: /about did not render" >&2; exit 1; }
+curl --silent --fail "http://127.0.0.1:$port/sitemap.xml" | grep -q '<loc>https://example.com/about</loc>' \
+    || { echo "acceptance: /sitemap.xml did not list /about" >&2; exit 1; }
+curl --silent --fail "http://127.0.0.1:$port/robots.txt" | grep -q 'Sitemap: https://example.com/sitemap.xml' \
+    || { echo "acceptance: /robots.txt did not name the sitemap" >&2; exit 1; }
 echo "acceptance: ok (a site with only sorta-next and sorta-next-build builds, passes its tests, and serves /)"
