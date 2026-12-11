@@ -11,6 +11,11 @@ Breaking changes are listed in MIGRATING.md, "Upgrading from 0.0.1 to 0.1.0".
   (`robots.txt`, sitemaps, text routes). Same rules as pages, plus: GET and HEAD only, a body
   of known length up to 4 MiB. Every 200 answer of a route under `src/app` gets it now, not
   only a `Page`, and a POST's answer no longer does.
+- `compression()` is brotli/gzip quality 4, not the fastest level: about 17% smaller pages for
+  about 7 MB more resident memory at 50 concurrent requests on the calendar example (numbers
+  in CONVENTIONS). `compression_level(quality)` picks another from 0 to 11. One layer is
+  enough over the pages and a `ServeDir` in front of them (tested: precompressed files, ranges,
+  video and fonts are left alone).
 
 ## 0.0.1 (2026-12-11)
 

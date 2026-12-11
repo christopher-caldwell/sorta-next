@@ -60,7 +60,7 @@ pub mod testing;
 mod validate;
 
 #[cfg(feature = "compression")]
-pub use compression::compression;
+pub use compression::{compression, compression_level};
 pub use fetch::{Fetched, fetch};
 pub use validate::{Validators, validators};
 

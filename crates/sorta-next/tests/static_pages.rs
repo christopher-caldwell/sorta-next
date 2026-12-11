@@ -419,23 +419,28 @@ async fn exported_responses_are_not_compressed_again() {
 }
 
 #[tokio::test]
-async fn dynamic_responses_are_compressed_at_the_fastest_level() {
-    let router = site().layer(sorta_next::compression());
+async fn dynamic_responses_are_compressed_at_quality_4_unless_told_otherwise() {
     let rendered = testing::get(&site(), "/dynamic").await.body;
+    let accept = [("accept-encoding", "br, gzip")];
+    let size_at = async |layer: Router| {
+        let (_, headers, body) = raw(&layer, request(Method::GET, "/dynamic", &accept)).await;
+        assert_eq!(headers[header::CONTENT_ENCODING], "br");
+        assert_eq!(headers[header::VARY], "accept-encoding");
+        assert_eq!(unbrotli(&body), rendered);
+        body.len()
+    };
+    let default = size_at(site().layer(sorta_next::compression())).await;
+    let explicit = size_at(site().layer(sorta_next::compression_level(4))).await;
+    let fastest = size_at(site().layer(sorta_next::compression_level(0))).await;
+    let best = size_at(site().layer(sorta_next::compression_level(11))).await;
+    assert_eq!(default, explicit, "compression() is compression_level(4)");
+    assert!(fastest > default && default > best, "{fastest} > {default} > {best}");
+    assert_eq!(size_at(site().layer(sorta_next::compression_level(200))).await, best, "above 11 is 11");
 
-    let (_, headers, body) = raw(&router, request(Method::GET, "/dynamic", &[("accept-encoding", "br, gzip")])).await;
-    assert_eq!(headers[header::CONTENT_ENCODING], "br");
-    assert_eq!(headers[header::VARY], "accept-encoding");
-    assert_eq!(unbrotli(&body), rendered);
-    let mut best = brotli::CompressorWriter::new(Vec::new(), 4096, 11, 22);
-    std::io::Write::write_all(&mut best, rendered.as_bytes()).unwrap();
-    assert!(body.len() > best.into_inner().len(), "not the best level");
-
+    let router = site().layer(sorta_next::compression());
     let (_, headers, body) = raw(&router, request(Method::GET, "/dynamic", &[("accept-encoding", "gzip")])).await;
     assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
     assert_eq!(ungzip(&body), rendered);
-    // gzip records its level in the header: 4 means "fastest".
-    assert_eq!(body[8], 4);
 }
 
 #[tokio::test]
