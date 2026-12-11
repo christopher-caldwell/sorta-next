@@ -142,9 +142,9 @@ dependencies = [
  "axum",
  "hypertext",
  "insta",
- "pages",
- "pages-build",
  "serde",
+ "sorta-next",
+ "sorta-next-build",
  "tempfile",
  "tokio",
  "tower-http",
@@ -549,9 +549,9 @@ dependencies = [
  "axum",
  "hypertext",
  "insta",
- "pages",
- "pages-build",
  "serde",
+ "sorta-next",
+ "sorta-next-build",
  "tempfile",
  "tokio",
 ]
@@ -561,44 +561,6 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
-
-[[package]]
-name = "pages"
-version = "0.0.0"
-dependencies = [
- "axum",
- "brotli",
- "flate2",
- "httpdate",
- "hypertext",
- "pages",
- "pages-macros",
- "tempfile",
- "tokio",
- "tower",
- "tower-http",
- "trybuild",
-]
-
-[[package]]
-name = "pages-build"
-version = "0.0.0"
-dependencies = [
- "brotli",
- "flate2",
- "sha2",
- "syn 2.0.119",
- "tempfile",
-]
-
-[[package]]
-name = "pages-macros"
-version = "0.0.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
 
 [[package]]
 name = "percent-encoding"
@@ -773,6 +735,44 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys",
+]
+
+[[package]]
+name = "sorta-next"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "brotli",
+ "flate2",
+ "httpdate",
+ "hypertext",
+ "sorta-next",
+ "sorta-next-macros",
+ "tempfile",
+ "tokio",
+ "tower",
+ "tower-http",
+ "trybuild",
+]
+
+[[package]]
+name = "sorta-next-build"
+version = "0.0.0"
+dependencies = [
+ "brotli",
+ "flate2",
+ "sha2",
+ "syn 2.0.119",
+ "tempfile",
+]
+
+[[package]]
+name = "sorta-next-macros"
+version = "0.0.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

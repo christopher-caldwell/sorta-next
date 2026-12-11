@@ -1,4 +1,4 @@
-use pages::prelude::*;
+use sorta_next::prelude::*;
 
 use crate::components::{EventPanel, HostAvatar, Icon, IconName, Picker};
 use crate::constants::{BUSINESS, FEATURES, HOST, SCHEDULER_URL};

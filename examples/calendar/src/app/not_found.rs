@@ -1,4 +1,4 @@
-use pages::prelude::*;
+use sorta_next::prelude::*;
 
 use axum::http::StatusCode;
 

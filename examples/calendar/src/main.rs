@@ -40,31 +40,31 @@ async fn robots() -> ([(header::HeaderName, &'static str); 1], String) {
 fn site() -> axum::Router {
     let static_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/static");
     let mut router = app::router()
-        .merge(pages::assets::routes(styles::ASSETS))
-        .merge(pages::assets::routes(scripts::ASSETS))
+        .merge(sorta_next::assets::routes(styles::ASSETS))
+        .merge(sorta_next::assets::routes(scripts::ASSETS))
         .route("/robots.txt", get(robots))
         .route("/sitemap.xml", get(sitemap::sitemap))
-        // Files in sites/calendar/static are served under /assets.
+        // Files in examples/calendar/static are served under /assets.
         .nest_service("/assets", ServeDir::new(static_dir));
     for file in ["favicon-32.png", "favicon-192.png", "apple-touch-icon.png", "favicon.ico", "og-image.png"] {
         router = router.route_service(&format!("/{file}"), ServeFile::new(format!("{static_dir}/{file}")));
     }
-    router.with_state(AppState {}).layer(pages::compression())
+    router.with_state(AppState {}).layer(sorta_next::compression())
 }
 
 /// What `main` serves and the tests call: [`site`], plus the exported pages answered from
-/// files when `PAGES_EXPORT_DIR` is set. Panics at startup if it names a directory that
+/// files when `SORTA_NEXT_EXPORT_DIR` is set. Panics at startup if it names a directory that
 /// does not exist or that no export wrote.
 fn router() -> axum::Router {
     match std::env::var_os(EXPORT_DIR_VAR) {
-        Some(dir) => pages::exported::serve(site(), dir),
+        Some(dir) => sorta_next::exported::serve(site(), dir),
         None => site(),
     }
 }
 
 /// The directory `calendar export <dir>` wrote, when the server should answer the exported
 /// pages from it. Unset in development and tests: every page is rendered per request.
-const EXPORT_DIR_VAR: &str = "PAGES_EXPORT_DIR";
+const EXPORT_DIR_VAR: &str = "SORTA_NEXT_EXPORT_DIR";
 
 #[tokio::main]
 async fn main() {
@@ -89,10 +89,10 @@ async fn serve() {
 }
 
 /// `calendar export <dir>`: renders every page marked `.prerender()` into `<dir>`. Uses
-/// [`site`], not [`router`], so it works with `PAGES_EXPORT_DIR` already set to `<dir>`
+/// [`site`], not [`router`], so it works with `SORTA_NEXT_EXPORT_DIR` already set to `<dir>`
 /// before the first export (as in a Dockerfile).
 async fn export(dir: &str) {
-    match pages::export::export(site(), app::FIXED_PATHS, std::path::Path::new(dir)).await {
+    match sorta_next::export::export(site(), app::FIXED_PATHS, std::path::Path::new(dir)).await {
         Ok(report) => print!("{report}"),
         Err(error) => {
             eprintln!("calendar export: {error}");

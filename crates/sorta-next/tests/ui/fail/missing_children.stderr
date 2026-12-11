@@ -1,0 +1,17 @@
+error[E0277]: `<Card>` needs children
+ --> tests/ui/fail/missing_children.rs:9:13
+  |
+9 |     let _ = rsx! { <Card title="Plain" /> }.render();
+  |             ^^^^^^^^----^^^^^^^^^^^^^^^^^^^
+  |             |       |
+  |             |       required by a bound introduced by this call
+  |             write `<Card ...>...</Card>`, not `<Card ... />`
+  |
+  = help: the trait `children` is not implemented for `sorta_next::__private::Unset`
+note: required by a bound in `CardBuilder::<'a, R, __P0, __P1>::build`
+ --> tests/ui/fail/missing_children.rs:4:4
+  |
+3 | #[component]
+  | ------------ required by a bound in this associated function
+4 | fn card<'a, R: Renderable>(title: &'a str, children: &R) -> impl Renderable {
+  |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `CardBuilder::<'a, R, __P0, __P1>::build`

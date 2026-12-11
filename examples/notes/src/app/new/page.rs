@@ -1,5 +1,5 @@
 use axum::{Form, extract::State, http::StatusCode, response::Redirect};
-use pages::prelude::*;
+use sorta_next::prelude::*;
 use serde::Deserialize;
 
 use crate::{AppState, Note, components::NoteForm};
@@ -63,7 +63,7 @@ mod tests {
     /// since only this file's top-level `pub async fn`s are handlers.
     #[tokio::test]
     async fn post() {
-        let answer = pages::testing::post_form(&crate::router(), "/new", &[("title", "")]).await;
+        let answer = sorta_next::testing::post_form(&crate::router(), "/new", &[("title", "")]).await;
         assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY, "not pub async fn put(form)");
     }
 }

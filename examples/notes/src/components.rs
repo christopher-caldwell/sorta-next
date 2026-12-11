@@ -1,4 +1,4 @@
-use pages::prelude::*;
+use sorta_next::prelude::*;
 
 /// A note summary card.
 #[component]

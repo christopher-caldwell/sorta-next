@@ -1,4 +1,4 @@
-use pages::prelude::*;
+use sorta_next::prelude::*;
 
 pub fn layout(meta: &Meta, children: &str) -> String {
     rsx! {

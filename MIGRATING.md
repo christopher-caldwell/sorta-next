@@ -45,7 +45,7 @@ uses is the ordinary API in [CONVENTIONS.md](CONVENTIONS.md); read that first.
 | A validator middleware (weak `ETag`, 304) around the rendered pages | Delete it: `app::router()` gives every 200 page one, after the layouts |
 | `not_kept(response)` / a header set on the `Response` | `.header(header::CACHE_CONTROL, "private, no-store")` on the `Page` |
 | A route layer on one page or section (`.route(...).layer(...)`) | A `middleware.rs` in that page's folder (CONVENTIONS, "Guards"); an auth check stays an extractor |
-| A page rendered to a string at startup (a 429 or a fallback 404), kept in the app state | A `page.rs` for it, fetched once with `pages::fetch(&router, path)` after `with_state`; the bytes become the limiter's or fallback's own state, not a field of the app state (CONVENTIONS, "A page as bytes at startup") |
+| A page rendered to a string at startup (a 429 or a fallback 404), kept in the app state | A `page.rs` for it, fetched once with `sorta_next::fetch(&router, path)` after `with_state`; the bytes become the limiter's or fallback's own state, not a field of the app state (CONVENTIONS, "A page as bytes at startup") |
 | Template whitespace between inline elements (`</button>` newline `<a>`) | An explicit `" "` node, not `&nbsp;` (which stops wrapping): `rsx!` keeps none (CONVENTIONS, "rsx syntax") |
 | Inline `<script>` or `onclick` | Not compiled: a module in `scripts/` |
 
@@ -65,7 +65,7 @@ was the largest single cost of the port. What worked:
     component, which Astro's scoping never did. Look for every class name used by more
     than one component, and check each.
 - **Keep the order** the old build's CSS had (global, then shared, then components, then
-  pages) in `pages_build::stylesheet(&[...])` or the `@import` order of `styles/app.css`.
+  pages) in `sorta_next_build::stylesheet(&[...])` or the `@import` order of `styles/app.css`.
 - **Don't miss a block.** A page's own scoped style (the 404's, typically) is easy to
   overlook and invisible to markup checks. Count the old build's `<style>` blocks and tick
   them off.

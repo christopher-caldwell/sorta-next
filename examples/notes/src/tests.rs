@@ -6,7 +6,7 @@ use axum::{
 };
 use std::fs;
 
-use pages::testing::{get, post_form, pretty, send};
+use sorta_next::testing::{get, post_form, pretty, send};
 
 #[tokio::test]
 async fn index_snapshot() {
@@ -92,13 +92,13 @@ async fn api_notes_is_json() {
 
 // --- Static pages: /login and the GET of /new are `.prerender()`; everything else is dynamic.
 
-/// The site served from a fresh export, as `PAGES_EXPORT_DIR` would make `router()` do.
+/// The site served from a fresh export, as `SORTA_NEXT_EXPORT_DIR` would make `router()` do.
 async fn exported_site() -> (tempfile::TempDir, axum::Router) {
     let dir = tempfile::tempdir().unwrap();
-    let report = pages::export::export(crate::site(), crate::app::FIXED_PATHS, dir.path()).await.unwrap();
+    let report = sorta_next::export::export(crate::site(), crate::app::FIXED_PATHS, dir.path()).await.unwrap();
     let written: Vec<&str> = report.written.iter().map(|page| page.path.as_str()).collect();
     assert_eq!(written, ["/login", "/new"], "{report}");
-    let router = pages::exported::serve(crate::site(), dir.path());
+    let router = sorta_next::exported::serve(crate::site(), dir.path());
     (dir, router)
 }
 
@@ -106,7 +106,7 @@ async fn exported_site() -> (tempfile::TempDir, axum::Router) {
 async fn only_the_prerendered_pages_are_exported() {
     assert_eq!(crate::app::FIXED_PATHS, ["/", "/admin", "/login", "/new"]);
     let dir = tempfile::tempdir().unwrap();
-    let report = pages::export::export(crate::site(), crate::app::FIXED_PATHS, dir.path()).await.unwrap();
+    let report = sorta_next::export::export(crate::site(), crate::app::FIXED_PATHS, dir.path()).await.unwrap();
     let skipped: Vec<(&str, StatusCode)> =
         report.skipped.iter().map(|page| (page.path.as_str(), page.status)).collect();
     // `/` reads the notes; `/admin` reads a cookie (and redirects without it).

@@ -1,4 +1,4 @@
-use pages::prelude::*;
+use sorta_next::prelude::*;
 
 /// The same for everyone, so it is exported: see "Static pages" in CONVENTIONS.md.
 pub async fn page() -> Page {

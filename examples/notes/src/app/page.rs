@@ -1,5 +1,5 @@
 use axum::extract::State;
-use pages::prelude::*;
+use sorta_next::prelude::*;
 
 use crate::{AppState, components::NoteCard};
 

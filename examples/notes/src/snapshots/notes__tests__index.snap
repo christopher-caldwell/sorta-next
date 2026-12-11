@@ -1,5 +1,5 @@
 ---
-source: sites/notes/src/tests.rs
+source: examples/notes/src/tests.rs
 expression: pretty(&body)
 ---
 <!DOCTYPE html>

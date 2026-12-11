@@ -1,5 +1,5 @@
 /*
- * The calendar's one stylesheet. pages_build::tailwind compiles it from build.rs; main.rs
+ * The calendar's one stylesheet. sorta_next_build::tailwind compiles it from build.rs; main.rs
  * serves it at styles::HREF. Tailwind sees only complete class names written as plain
  * strings in the files below.
  */

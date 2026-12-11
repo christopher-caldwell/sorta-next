@@ -8,14 +8,14 @@ publish.workspace = true
 axum.workspace = true
 tokio.workspace = true
 serde.workspace = true
-pages = { workspace = true, features = ["export"] }
+sorta-next = { workspace = true, features = ["export"] }
 hypertext.workspace = true
 tower-http = { version = "0.7", features = ["fs"] }
 
 [dev-dependencies]
-pages = { workspace = true, features = ["testing"] }
+sorta-next = { workspace = true, features = ["testing"] }
 insta = "1"
 tempfile = "3"
 
 [build-dependencies]
-pages-build.workspace = true
+sorta-next-build.workspace = true

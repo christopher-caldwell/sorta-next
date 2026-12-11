@@ -1,6 +1,6 @@
 //! The example site for everything server-side: state, a page that reads it, a dynamic
 //! route that can answer 404, a form that re-shows itself with errors, a guarded page, a
-//! JSON endpoint, and tests for each. `sites/calendar` is the example for a static site.
+//! JSON endpoint, and tests for each. `examples/calendar` is the example for a static site.
 
 use std::sync::{Arc, Mutex};
 
@@ -53,26 +53,26 @@ fn site() -> axum::Router {
         Note { id: 2, title: "Second note".into(), body: "Buy milk.".into(), tag: None },
     ];
     app::router()
-        .merge(pages::assets::routes(styles::ASSETS))
-        .merge(pages::assets::routes(scripts::ASSETS))
+        .merge(sorta_next::assets::routes(styles::ASSETS))
+        .merge(sorta_next::assets::routes(scripts::ASSETS))
         .route("/api/notes", get(api_notes))
         .with_state(AppState { notes: Arc::new(Mutex::new(notes)) })
-        .layer(pages::compression())
+        .layer(sorta_next::compression())
 }
 
 /// What `main` serves and the tests call: [`site`], plus the exported pages answered from
-/// files when `PAGES_EXPORT_DIR` is set. Panics at startup if it names a directory that
+/// files when `SORTA_NEXT_EXPORT_DIR` is set. Panics at startup if it names a directory that
 /// does not exist or that no export wrote.
 fn router() -> axum::Router {
     match std::env::var_os(EXPORT_DIR_VAR) {
-        Some(dir) => pages::exported::serve(site(), dir),
+        Some(dir) => sorta_next::exported::serve(site(), dir),
         None => site(),
     }
 }
 
 /// The directory `notes export <dir>` wrote, when the server should answer the exported
 /// pages from it. Unset in development and tests: every page is rendered per request.
-const EXPORT_DIR_VAR: &str = "PAGES_EXPORT_DIR";
+const EXPORT_DIR_VAR: &str = "SORTA_NEXT_EXPORT_DIR";
 
 #[tokio::main]
 async fn main() {
@@ -97,10 +97,10 @@ async fn serve() {
 }
 
 /// `notes export <dir>`: renders every page marked `.prerender()` into `<dir>`. Uses
-/// [`site`], not [`router`], so it works with `PAGES_EXPORT_DIR` already set to `<dir>`
+/// [`site`], not [`router`], so it works with `SORTA_NEXT_EXPORT_DIR` already set to `<dir>`
 /// before the first export (as in a Dockerfile).
 async fn export(dir: &str) {
-    match pages::export::export(site(), app::FIXED_PATHS, std::path::Path::new(dir)).await {
+    match sorta_next::export::export(site(), app::FIXED_PATHS, std::path::Path::new(dir)).await {
         Ok(report) => print!("{report}"),
         Err(error) => {
             eprintln!("notes export: {error}");

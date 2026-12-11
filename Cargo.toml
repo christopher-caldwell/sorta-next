@@ -13,8 +13,8 @@ axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 serde = { version = "1", features = ["derive"] }
 hypertext = "0.12"
-pages = { path = "crates/pages" }
-pages-build = { path = "crates/pages-build" }
+sorta-next = { path = "crates/sorta-next" }
+sorta-next-build = { path = "crates/sorta-next-build" }
 
 # The rsx macro with one change: component tags go through a builder (see
 # vendor/hypertext-macros/src/html/component.rs), so props can have defaults.

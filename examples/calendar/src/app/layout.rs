@@ -1,4 +1,4 @@
-use pages::prelude::*;
+use sorta_next::prelude::*;
 
 use crate::components::LogoLockup;
 use crate::constants::SITE_ORIGIN;

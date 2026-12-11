@@ -24,11 +24,11 @@ Read `CONVENTIONS.md` first. It is the contract for how a site is written.
 
 | Path | What it is |
 |---|---|
-| `crates/pages` | Runtime: `Page`, `Meta`, `with_layout`, the prelude, SVG and Open Graph attributes |
-| `crates/pages-macros` | `#[component]` |
-| `crates/pages-build` | Build-time router generator, called from a site's `build.rs` |
+| `crates/sorta-next` | Runtime: `Page`, `Meta`, `with_layout`, the prelude, SVG and Open Graph attributes |
+| `crates/sorta-next-macros` | `#[component]` |
+| `crates/sorta-next-build` | Build-time router generator, called from a site's `build.rs` |
 | `vendor/hypertext-macros` | Patched copy of hypertext's macros (component tags call a builder) |
-| `sites/calendar` | The CC Calendar site ported to this framework. Its CSS, fonts, images and client JS in `static/` are copied from the Astro build. |
+| `examples/calendar` | The CC Calendar site ported to this framework. Its CSS, fonts, images and client JS in `static/` are copied from the Astro build. |
 | `variants/*` | Four earlier templating experiments. Leave them alone except to keep them building. |
 
 ---
@@ -38,7 +38,7 @@ Read `CONVENTIONS.md` first. It is the contract for how a site is written.
 The framework has no tests. Compiler errors and rendered HTML are the two things an LLM
 works against, so those are what get locked in.
 
-### 1a. Router generator (`crates/pages-build`)
+### 1a. Router generator (`crates/sorta-next-build`)
 
 Refactor so the generation is a pure function that tests can call:
 `pub fn generate_from(app_dir: &Path) -> String` returns the generated source, and
@@ -68,7 +68,7 @@ dev-dependency) and assert on the generated source:
   `(group)/about/page.rs`) fail generation with a message naming both files. This check
   does not exist yet: **add it**. Today axum panics at startup instead.
 
-### 1b. Runtime (`crates/pages`)
+### 1b. Runtime (`crates/sorta-next`)
 
 Add a test helper module behind a `testing` cargo feature (so sites enable it only in
 dev-dependencies):
@@ -105,9 +105,9 @@ Then test the runtime itself with small hand-built routers (no generated code ne
 - the fallback page is wrapped by the layout;
 - `Content-Length`, if present, matches the wrapped body.
 
-### 1c. Component macro errors (`crates/pages`)
+### 1c. Component macro errors (`crates/sorta-next`)
 
-Compile-fail tests with the `trybuild` crate in `crates/pages/tests/ui/`. Compiler messages
+Compile-fail tests with the `trybuild` crate in `crates/sorta-next/tests/ui/`. Compiler messages
 are the interface here, so each case has a checked-in `.stderr`.
 
 Must pass (`tests/ui/pass/`):
@@ -137,7 +137,7 @@ could find the fix from it. Do not try to improve the messages in this task.
 `.stderr` files depend on the compiler version. Add a `rust-toolchain.toml` at the
 workspace root pinning the toolchain you ran them with, and a one-line comment saying why.
 
-### 1d. The calendar site (`sites/calendar`)
+### 1d. The calendar site (`examples/calendar`)
 
 Tests live in `src/tests.rs`, declared from `main.rs` as `#[cfg(test)] mod tests;`. To make
 that possible, pull the router construction out of `main` into
@@ -181,7 +181,7 @@ binary, run from `build.rs`, scanning the `.rs` files.
    recipe that pins the version, downloads from the official release URL only, and checks
    the SHA-256 against the release's published checksum file before marking it executable.
    If the checksum does not match, fail and delete the file.
-3. **Who runs it.** A new function in `crates/pages-build`:
+3. **Who runs it.** A new function in `crates/sorta-next-build`:
 
    ```rust
    /// Compiles `input` (relative to the crate) with Tailwind and writes `styles.rs` to OUT_DIR.
@@ -197,7 +197,7 @@ binary, run from `build.rs`, scanning the `.rs` files.
      `pub const CSS: &str` (the compiled stylesheet) and
      `pub const HREF: &str` (`/styles.<first 10 hex chars of the SHA-256 of CSS>.css`).
    - If Tailwind exits non-zero, the build fails and shows Tailwind's stderr.
-4. **How a site uses it.** `build.rs` calls `pages_build::tailwind("styles/app.css")`.
+4. **How a site uses it.** `build.rs` calls `sorta_next_build::tailwind("styles/app.css")`.
    `main.rs` has `mod styles { include!(concat!(env!("OUT_DIR"), "/styles.rs")); }` and adds
    the route itself, as plain axum: `GET styles::HREF` returning `styles::CSS` with
    `content-type: text/css; charset=utf-8` and
@@ -207,7 +207,7 @@ binary, run from `build.rs`, scanning the `.rs` files.
    currently used for in the calendar (`index` CSS, the policy CSS and `policy_styles()`).
    `Page::head` itself stays; the two pages still use it for their script tags.
 
-### The stylesheet: `sites/calendar/styles/app.css`
+### The stylesheet: `examples/calendar/styles/app.css`
 
 - `@import "tailwindcss";`
 - `@source` lines so Tailwind scans `../src` **and the copied client scripts in
@@ -264,14 +264,14 @@ re-scaled utilities from Tailwind's upgrade guide (`rounded-sm`, `shadow-sm`, `r
 3. **Snapshots.** Update the Task 1 snapshots. The diff should show only: the stylesheet
    links, the removed `data-astro-cid-*` attributes, and the renamed classes. Report
    anything else that changed.
-4. **Build cost.** Report how long `pages_build::tailwind` adds to a build after a one-line
+4. **Build cost.** Report how long `sorta_next_build::tailwind` adds to a build after a one-line
    markup change.
 5. **Failure messages.** Temporarily point `TAILWINDCSS_BIN` at a missing file, and
    separately put a syntax error in `app.css`. Report the build output for both.
 
 ### Task 2 is done when
 
-- No `.css` file copied from Astro remains in `sites/calendar/static/`.
+- No `.css` file copied from Astro remains in `examples/calendar/static/`.
 - `cargo build --workspace` and `cargo test --workspace` pass with no warnings.
 - The calendar server runs, the stylesheet is served at its hashed URL with the cache
   header, and the five pages look the same as before.

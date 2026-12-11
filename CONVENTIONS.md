@@ -3,13 +3,13 @@
 A site is an ordinary axum server. Files under `src/app` become routes; everything else
 (`main.rs`, state, forms, JSON endpoints, middleware, static files) is plain axum that you write.
 
-The two example sites are the reference: `sites/notes` (state, a form, a guarded page, a 404
-from a page, JSON, tests) and `sites/calendar` (a styled content site whose pages are all `.prerender()`ed). Copy
+The two example sites are the reference: `examples/notes` (state, a form, a guarded page, a 404
+from a page, JSON, tests) and `examples/calendar` (a styled content site whose pages are all `.prerender()`ed). Copy
 from them.
 
 ## Starting a site
 
-Copy `sites/notes`, rename the package in its `Cargo.toml`, and delete what you do not
+Copy `examples/notes`, rename the package in its `Cargo.toml`, and delete what you do not
 need. A site is these files:
 
 ```toml
@@ -18,24 +18,24 @@ need. A site is these files:
 axum.workspace = true
 tokio.workspace = true
 serde.workspace = true
-pages = { workspace = true, features = ["export"] }   # export: the `export` subcommand
+sorta-next = { workspace = true, features = ["export"] }   # export: the `export` subcommand
 hypertext.workspace = true        # rsx! expands to paths in this crate
 
 [dev-dependencies]
-pages = { workspace = true, features = ["testing"] }
+sorta-next = { workspace = true, features = ["testing"] }
 insta = "1"
 tempfile = "3"                    # for tests that export
 
 [build-dependencies]
-pages-build.workspace = true
+sorta-next-build.workspace = true
 ```
 
 ```rust
 // build.rs
 fn main() {
-    pages_build::generate();                   // src/app -> the router
-    pages_build::tailwind("styles/app.css");   // or pages_build::stylesheet(&[...]), see Styles
-    pages_build::scripts("scripts");           // client scripts, see Scripts
+    sorta_next_build::generate();                   // src/app -> the router
+    sorta_next_build::tailwind("styles/app.css");   // or sorta_next_build::stylesheet(&[...]), see Styles
+    sorta_next_build::scripts("scripts");           // client scripts, see Scripts
 }
 ```
 
@@ -61,17 +61,17 @@ pub struct AppState {} // must exist, even if empty
 /// Every route, rendered. `export` renders from this.
 fn site() -> axum::Router {
     app::router()
-        .merge(pages::assets::routes(styles::ASSETS)) // see Styles
-        .merge(pages::assets::routes(scripts::ASSETS)) // see Scripts
+        .merge(sorta_next::assets::routes(styles::ASSETS)) // see Styles
+        .merge(sorta_next::assets::routes(scripts::ASSETS)) // see Scripts
         .with_state(AppState {})
-        .layer(pages::compression()) // see Static pages and compression
+        .layer(sorta_next::compression()) // see Static pages and compression
 }
 
 /// What the server answers with, and what tests call: the site, plus exported pages from
-/// files when PAGES_EXPORT_DIR is set (it panics if that directory is missing).
+/// files when SORTA_NEXT_EXPORT_DIR is set (it panics if that directory is missing).
 fn router() -> axum::Router {
-    match std::env::var_os("PAGES_EXPORT_DIR") {
-        Some(dir) => pages::exported::serve(site(), dir),
+    match std::env::var_os("SORTA_NEXT_EXPORT_DIR") {
+        Some(dir) => sorta_next::exported::serve(site(), dir),
         None => site(),
     }
 }
@@ -98,7 +98,7 @@ async fn serve() {
 /// `<site> export <dir>`: writes the `.prerender()` pages to `<dir>`.
 async fn export(dir: &str) {
     let dir = std::path::Path::new(dir);
-    match pages::export::export(site(), app::FIXED_PATHS, dir).await {
+    match sorta_next::export::export(site(), app::FIXED_PATHS, dir).await {
         Ok(report) => print!("{report}"),
         Err(error) => {
             eprintln!("export: {error}");
@@ -108,12 +108,12 @@ async fn export(dir: &str) {
 }
 ```
 
-The example sites' `main.rs` are this, plus their own routes. `export` renders from `site()`, not `router()`, so it runs even when `PAGES_EXPORT_DIR` already
+The example sites' `main.rs` are this, plus their own routes. `export` renders from `site()`, not `router()`, so it runs even when `SORTA_NEXT_EXPORT_DIR` already
 names the directory it is about to create (a Dockerfile that sets the variable first).
 
 Plus `src/app/layout.rs`, `src/app/page.rs` and `src/app/not_found.rs`. Create `src/app`
 before adding `build.rs`: without it the build stops with
-``pages-build: the crate `<site>` has no .../src/app folder``.
+``sorta-next-build: the crate `<site>` has no .../src/app folder``.
 
 ## Files
 
@@ -142,7 +142,7 @@ endpoint rendering a fragment), belongs in `src/components`, since nothing outsi
 `page.rs` can reach what is defined in it.
 
 A crate that already has a module named `pages` (a host that adopted the framework)
-refers to its own module as `crate::pages`, everywhere: a bare `pages::` is the framework
+refers to its own module as `crate::pages`, everywhere: a bare `sorta_next::` is the framework
 crate, which wins only because paths without `crate::` look at external crates first.
 
 `app::FIXED_PATHS` is every page URL with no `[param]` or `[...rest]` segment, sorted:
@@ -151,7 +151,7 @@ crate, which wins only because paths without `crate::` look at external crates f
 To see the routes a site has, read the comment at the top of the generated file:
 `head -20 target/debug/build/<site>-*/out/routes.rs`.
 
-Every file starts with `use pages::prelude::*;`.
+Every file starts with `use sorta_next::prelude::*;`.
 
 ## Pages
 
@@ -160,7 +160,7 @@ extractors, return a `Page`.
 
 ```rust
 use axum::extract::{Path, State};
-use pages::prelude::*;
+use sorta_next::prelude::*;
 
 use crate::{AppState, components::PostCard};
 
@@ -252,7 +252,7 @@ is a file.** Return `Response` and convert each answer:
 ```rust
 // src/app/events/[file]/page.rs: GET /events/{file}, an .ics file or the site's 404 page.
 use axum::{extract::Path, http::header, response::{IntoResponse, Response}};
-use pages::prelude::*;
+use sorta_next::prelude::*;
 
 pub async fn page(Path(file): Path<String>) -> Response {
     match crate::events::ics(&file) {
@@ -263,7 +263,7 @@ pub async fn page(Path(file): Path<String>) -> Response {
 ```
 
 The same handler as a `.route(...)` in `main.rs` would send the 404 as a bare fragment.
-`pages::testing::get`, `post_form` and `send` panic when that happens, naming the path, so
+`sorta_next::testing::get`, `post_form` and `send` panic when that happens, naming the path, so
 a test of the route catches it.
 
 ### Forms
@@ -296,7 +296,7 @@ instead be a plain route in `main.rs`: `.route("/api/contact", post(contact))`.
 ### Guards
 
 To restrict pages, write an axum extractor whose rejection is the redirect, and take it as
-a parameter. `sites/notes/src/guards.rs` is the example.
+a parameter. `examples/notes/src/guards.rs` is the example.
 
 ```rust
 pub async fn page(_: Admin, State(state): State<AppState>) -> Page { ... }
@@ -323,7 +323,7 @@ async fn private(request: Request, next: Next) -> Response { ... }
 
 - It covers every route in its folder and below (`page`, `post` and the other methods,
   pages in subfolders), and nothing else. For one page, the page's own folder is the
-  scope. `sites/notes/src/app/admin/middleware.rs` is the example.
+  scope. `examples/notes/src/app/admin/middleware.rs` is the example.
 - Order: a subfolder's middleware runs inside its parent's; each folder's middleware runs
   inside that folder's layout. So a `Page` the middleware answers with (a 429 page) is laid
   out like any page, and a `cache-control: no-store` it sets turns off the validator.
@@ -367,7 +367,7 @@ that are not pages (redirects, JSON, files, a `Response` you built) pass through
 body and all.
 
 ```rust
-use pages::prelude::*;
+use sorta_next::prelude::*;
 
 pub fn layout(meta: &Meta, children: &str) -> String {
     rsx! {
@@ -495,7 +495,7 @@ use crate::components::Card;                 // a tag is a bare name: import it 
 - A component that needs a client script renders its own
   `<script type="module" src=(crate::scripts::NOTE_FORM)></script>` next to its markup.
   A browser runs a module once per URL, however many tags name it, so a page with three
-  forms loads the script once. `sites/notes`'s `NoteForm` is the example.
+  forms loads the script once. `examples/notes`'s `NoteForm` is the example.
 
 ## rsx syntax
 
@@ -563,7 +563,7 @@ HTML tags, with these differences from HTML and JSX:
 | `a component prop takes a literal, a variable or `(expr)`` | `href={ "/x/" (id) }` on a component | `href=(&format!("/x/{id}"))` |
 | `cannot find value `foo` in this scope`, pointing at a tag | `<foo>` is not an element the checker knows | Fix the name; for a real but unlisted element (`<use>`, `<foreignObject>`), emit it with `Raw::dangerously_create`. |
 | `cannot find value `components`` / `expected type, found module` at a tag | `<components::Card>` | `use crate::components::Card;` then `<Card>`. |
-| `no associated function or constant named `hx_get` found for struct `pages::elements::div`` | An attribute HTML does not define on that element | Fix the name (the compiler suggests one). `data-*` and `aria-*` always work. For others, see below. |
+| `no associated function or constant named `hx_get` found for struct `sorta_next::elements::div`` | An attribute HTML does not define on that element | Fix the name (the compiler suggests one). `data-*` and `aria-*` always work. For others, see below. |
 | `expected `&str`, found `String`` at a prop | | Borrow it: `title=(&post.title)`. |
 | `closure may outlive the current function, but it borrows `x`` (with a wrong hint to add `move`) | `rsx_borrow!` in a component, using a local | Use `rsx!` there. |
 | `use of moved value: `x``, with "variable moved due to use in closure" under `x` inside the markup and "value moved into closure here" under the whole `rsx!` | `rsx!` moves every variable it names into its block, even in `(x.is_some())`; the later use of `x` is the error | In order of preference: bind what the markup needs before it (`let logged_in = x.is_some();`, a copy or a `&str`) and name that; or take a reference first (`let x_ref = &x;` and name `x_ref`); or use `rsx_borrow!`, if the block is rendered before `x` goes away (a page body, not a component's return). Clone only a value the markup must own. `tests/ui/pass/values_used_after_rsx.rs` shows all three. |
@@ -573,23 +573,23 @@ HTML tags, with these differences from HTML and JSX:
 | `cannot find value `FOO` in module `scripts`` | No `scripts/foo.js`, or the name is spelled differently | The constant is the file's path, upper-cased, with `_` for `/`, `-` and `.`: `scripts/forms/enhance-form.js` is `FORMS_ENHANCE_FORM`. |
 | A test panics: `GET /x answered with a `Page` that no layout wrapped` | A route in `main.rs` returned a `Page` (often `not_found()`) | Move the handler into `src/app/.../page.rs` returning `Response`; see "A page that may not exist". |
 | `cannot find type `AppState` in the crate root` | | Define `pub struct AppState` in `main.rs`. |
-| ``pages-build: the crate `x` has no .../src/app folder`` | `build.rs` calls `generate()` before `src/app` exists | Create `src/app` with a `page.rs`. |
+| ``sorta-next-build: the crate `x` has no .../src/app folder`` | `build.rs` calls `generate()` before `src/app` exists | Create `src/app` with a `page.rs`. |
 | A test panics: ``the page at /x gave no `my_site::Shell`, which its layout requires`` | The page forgot `.with(Shell { ... })` | Add `.with(...)` to that page's `Page`. |
 | `tailwindcss not found` | | `just setup` in the workspace root. |
-| `pages-build: .../middleware.rs wraps no page` | A `middleware.rs` in a folder with no `page.rs` in or below it | Move it beside the pages it is for, or delete it. |
+| `sorta-next-build: .../middleware.rs wraps no page` | A `middleware.rs` in a folder with no `page.rs` in or below it | Move it beside the pages it is for, or delete it. |
 | `two pages map to the URL /x` | A page and a `(group)` page collide | Move or rename one. |
 | The page shows with no styles or no `<html>` | A `Page` returned from a route in `main.rs` | Move the handler into a `page.rs`. |
-| A page is stale after a change (the old text, the old stylesheet URL) | `PAGES_EXPORT_DIR` points at an export from an older build | Run `<site> export <dir>` again with the new build and restart the server. Check: an exported response's `etag` is strong (`"..."`), a rendered one's weak (`W/"..."`). |
+| A page is stale after a change (the old text, the old stylesheet URL) | `SORTA_NEXT_EXPORT_DIR` points at an export from an older build | Run `<site> export <dir>` again with the new build and restart the server. Check: an exported response's `etag` is strong (`"..."`), a rendered one's weak (`W/"..."`). |
 | `<path> is marked .prerender() but answered 404` (or a redirect) from `export` | A prerendered page that can fail | Remove `.prerender()` from that page. |
-| `refusing to export into <dir>: it is not empty and has no .pages-export file` | Wrong directory | Export into a new or empty directory, or the one an earlier export wrote. |
-| `pages::exported::serve: cannot use <dir>: ... not an export directory` (a panic at startup) | `PAGES_EXPORT_DIR` names a directory no export wrote | Point it at the directory `<site> export` wrote. |
-| `pages::exported::serve: the export directory <dir> does not exist` (a panic at startup) | `PAGES_EXPORT_DIR` is set but the export was never run there | Run `<site> export <dir>` before starting the server, or unset the variable to render every page. |
+| `refusing to export into <dir>: it is not empty and has no .sorta-next-export file` | Wrong directory | Export into a new or empty directory, or the one an earlier export wrote. |
+| `sorta_next::exported::serve: cannot use <dir>: ... not an export directory` (a panic at startup) | `SORTA_NEXT_EXPORT_DIR` names a directory no export wrote | Point it at the directory `<site> export` wrote. |
+| `sorta_next::exported::serve: the export directory <dir> does not exist` (a panic at startup) | `SORTA_NEXT_EXPORT_DIR` is set but the export was never run there | Run `<site> export <dir>` before starting the server, or unset the variable to render every page. |
 
 To allow an attribute the checker does not know (a library's `hx-get`, say), declare it
 once in the site and import the trait where it is used:
 
 ```rust
-use pages::prelude::*;
+use sorta_next::prelude::*;
 
 #[allow(non_upper_case_globals)]
 pub trait HtmxAttributes: GlobalAttributes {
@@ -618,7 +618,7 @@ images, fonts and other files whose names you control.
 
 The framework knows a page's path, not what a sitemap says about it. A site keeps that in a
 table of its own, keyed by path, beside a list of the pages it leaves out on purpose, and a
-test ties both to `app::FIXED_PATHS`. `sites/calendar/src/sitemap.rs` is the example:
+test ties both to `app::FIXED_PATHS`. `examples/calendar/src/sitemap.rs` is the example:
 
 ```rust
 pub const LISTED: &[Entry] = &[
@@ -643,7 +643,7 @@ fn every_fixed_page_is_listed_or_unlisted() {
 ## Scripts
 
 Client scripts are plain `.js` files (ES modules) in `scripts/`. There is no TypeScript or
-bundling step. `pages_build::scripts("scripts")` in `build.rs` embeds every `*.js` under it
+bundling step. `sorta_next_build::scripts("scripts")` in `build.rs` embeds every `*.js` under it
 (recursively; `*.test.js` files are left out) in the binary, with brotli and gzip copies
 made at build time, and writes `scripts.rs`:
 
@@ -654,9 +654,9 @@ made at build time, and writes `scripts.rs`:
   character: `scripts/booking.js` is `scripts::BOOKING`, `scripts/forms/enhance-form.js` is
   `scripts::FORMS_ENHANCE_FORM`. A wrong name does not compile; two files that map to one
   name fail the build, naming both.
-- `.merge(pages::assets::routes(scripts::ASSETS))` in `router()` serves them, exactly as the
+- `.merge(sorta_next::assets::routes(scripts::ASSETS))` in `router()` serves them, exactly as the
   stylesheet: `cache-control: public, max-age=31536000, immutable`, brotli or gzip by
-  `Accept-Encoding`, a strong `ETag` and `304`. `pages::compression()` leaves them alone.
+  `Accept-Encoding`, a strong `ETag` and `304`. `sorta_next::compression()` leaves them alone.
 
 Nothing runs inline: `rsx!` refuses a `<script>` without `src`, `on*` attributes and
 `javascript:` URLs at compile time (see rsx syntax), so a strict Content-Security-Policy
@@ -683,7 +683,7 @@ Removing `.prerender()` makes the page dynamic again; nothing else changes.
 
 **Do not** mark a page that reads anything from the request or the world: state or a
 database, cookies or headers (a guard), the clock, the query string, or a path parameter.
-`/` in `sites/notes` lists notes, so it is not marked; `/login` and the GET of `/new` are.
+`/` in `examples/notes` lists notes, so it is not marked; `/login` and the GET of `/new` are.
 A page with a `post` handler can be marked: only its GET is exported, and POST still runs
 the handler, which may re-render the form with errors.
 
@@ -694,14 +694,14 @@ the handler, which may re-render the form with errors.
   it. It prints one line per page, `exported` or `skipped`. A marked page that does not
   answer 200 is an error, and nothing is changed. The directory ends up holding this export
   only: an earlier export's files are deleted, and a directory that is not empty and has no
-  `.pages-export` file (so no export wrote it) is refused.
-- **Serve:** with `PAGES_EXPORT_DIR=<dir>`, `router()` wraps the site in
-  `pages::exported::serve`. It scans `<dir>` once at startup. A GET or HEAD for an exported
+  `.sorta-next-export` file (so no export wrote it) is refused.
+- **Serve:** with `SORTA_NEXT_EXPORT_DIR=<dir>`, `router()` wraps the site in
+  `sorta_next::exported::serve`. It scans `<dir>` once at startup. A GET or HEAD for an exported
   path (query string ignored) gets the file: brotli, gzip or plain HTML by `Accept-Encoding`,
   with `content-length`, `vary`, `etag` (per encoding), `last-modified`, and `304` for a
   matching `If-None-Match`, or, without one, an `If-Modified-Since` no older than the file.
   Everything else goes to the router as usual: other methods, and paths not exported.
-  Leave `PAGES_EXPORT_DIR` unset in development and tests, so every page renders. Set to a
+  Leave `SORTA_NEXT_EXPORT_DIR` unset in development and tests, so every page renders. Set to a
   directory that does not exist, or that no export wrote, the server refuses to start,
   naming it: a configured export is never silently ignored.
 - **An export freezes what the page and its layouts read.** The exported file holds
@@ -712,7 +712,7 @@ the handler, which may re-render the form with errors.
   under it.
 - **After changing a prerendered page**, export again and restart the server: the files are
   what is served, and the index is read only at startup.
-- **Compression:** `.layer(pages::compression())` in `router()` compresses rendered
+- **Compression:** `.layer(sorta_next::compression())` in `router()` compresses rendered
   responses with brotli or gzip at the *fastest* level, which keeps memory per concurrent
   response small. It never re-compresses an exported file or an asset, and skips images,
   fonts, video and audio (already compressed), so it is safe as a layer over the whole
@@ -732,13 +732,13 @@ the handler, which may re-render the form with errors.
   `.header(...)`. A rendered page has a weak `ETag` and no `Last-Modified`; an exported one
   has a strong `ETag` and `Last-Modified`.
 - **Tests:** export into a `tempfile::tempdir()` and wrap `crate::router()` in
-  `pages::exported::serve` yourself, as `sites/notes/src/tests.rs` does; do not set the
+  `sorta_next::exported::serve` yourself, as `examples/notes/src/tests.rs` does; do not set the
   environment variable in a test.
 
 ## A page as bytes at startup
 
 Some answers are not made by a route: the page a rate limiter sends, the 404 a static-file
-fallback serves. Render them once at startup with `pages::fetch`, which sends a GET through
+fallback serves. Render them once at startup with `sorta_next::fetch`, which sends a GET through
 the router in-process (every layout, the validator, nothing on the network) and returns
 `Fetched { status, headers, extensions, body }`, the body as `Bytes`.
 
@@ -751,7 +751,7 @@ a second startup phase, async test helpers).
 // main.rs. src/app/too-many-requests/page.rs is a page like any other; it may read the state.
 async fn site(state: AppState) -> axum::Router {
     let pages = app::router().with_state(state.clone());
-    let too_many = pages::fetch(&pages, "/too-many-requests").await.body;
+    let too_many = sorta_next::fetch(&pages, "/too-many-requests").await.body;
     pages
         .merge(api::router().with_state(state))
         .layer(axum::middleware::from_fn_with_state(too_many, rate_limit))   // the bytes are its state
@@ -761,12 +761,12 @@ async fn rate_limit(State(page): State<Bytes>, request: Request, next: Next) -> 
 ```
 
 `site()` becomes `async`, and so does `router()`; tests call `crate::router().await`.
-`crates/pages/tests/startup_pages.rs` is the recipe as a test.
+`crates/sorta-next/tests/startup_pages.rs` is the recipe as a test.
 
 - A handler outside `src/app` that answers with the 404 page should be a `page.rs` returning
   `crate::app::not_found().await` (see "A page that may not exist"), not hold the bytes.
 - Fetch through the router with state applied, before compression and
-  `pages::exported::serve`: the bytes are then the uncompressed HTML.
+  `sorta_next::exported::serve`: the bytes are then the uncompressed HTML.
 - `fetch` does not check that the page went through a layout, as the test helpers do: it
   returns what the router answers. Check the status, as the test does.
 - The page keeps its route: `GET /too-many-requests` answers what a refused visitor sees,
@@ -785,19 +785,19 @@ A test of one page's (or layout's) own functions may sit at the bottom of its `p
 a test named `post`, or a string that says `pub async fn post`, adds no route. Snapshot
 tests stay in `src/tests.rs`: insta writes `snapshots/` beside the test's file, and under
 `src/app` that folder would sit in the route tree and rebuild the router on every update.
-`sites/notes/src/app/new/page.rs` has the example.
+`examples/notes/src/app/new/page.rs` has the example.
 `main.rs` builds the whole site in `fn router() -> axum::Router` (state applied), and
 `main` only serves it, so tests get exactly what the server does. The site turns on the
 helpers in `[dev-dependencies]` only:
 
 ```toml
 [dev-dependencies]
-pages = { workspace = true, features = ["testing"] }
+sorta-next = { workspace = true, features = ["testing"] }
 insta = "1"
 ```
 
 ```rust
-use pages::testing::{get, internal_links, post_form, pretty, send};
+use sorta_next::testing::{get, internal_links, post_form, pretty, send};
 
 #[tokio::test]
 async fn privacy() {
@@ -809,7 +809,7 @@ async fn privacy() {
 
 | Helper | |
 |---|---|
-| `get(&router, path)` | Sends a GET through the router (as `pages::fetch`). Returns `Rendered { status, headers, body }`. Redirects are not followed: check `status` and `headers["location"]`. |
+| `get(&router, path)` | Sends a GET through the router (as `sorta_next::fetch`). Returns `Rendered { status, headers, body }`. Redirects are not followed: check `status` and `headers["location"]`. |
 | `post_form(&router, path, &[("title", "Hi")])` | Posts the fields as an HTML form would. |
 | `send(&router, request)` | Any `axum::http::Request<axum::body::Body>`: a cookie, a header, JSON. `Request::get("/admin").header("cookie", "admin=1").body(Body::empty()).unwrap()` |
 | `pretty(html)` | The HTML with one tag per line, for readable snapshot diffs. Changes nothing else. |
@@ -823,15 +823,15 @@ the check is that the page went through the generated router, not that a layout 
 - Snapshots are in `src/snapshots/`. After an intended change, accept the new ones with
   `INSTA_UPDATE=always cargo test` (or `cargo insta accept`, if installed), then read the diff.
 - The component macro's and `rsx!`'s compile errors are tested with `trybuild` in
-  `crates/pages/tests/ui/` (driver `tests/ui/main.rs`). After a compiler upgrade or an intended change to a message,
-  regenerate the `.stderr` files with `TRYBUILD=overwrite cargo test -p pages --test ui`.
+  `crates/sorta-next/tests/ui/` (driver `tests/ui/main.rs`). After a compiler upgrade or an intended change to a message,
+  regenerate the `.stderr` files with `TRYBUILD=overwrite cargo test -p sorta-next --test ui`.
   The toolchain is pinned in `rust-toolchain.toml` because those files depend on it.
 
 ## Styles
 
 A site has one stylesheet, compiled by Tailwind 4's standalone binary from `build.rs`. No
 Node. A site with plain CSS and no Tailwind calls
-`pages_build::stylesheet(&["styles/global.css", "styles/forms.css"])` instead: the files
+`sorta_next_build::stylesheet(&["styles/global.css", "styles/forms.css"])` instead: the files
 are joined in order, as written, and everything below about `styles::CSS` and `HREF` is
 the same. Either way there is one stylesheet per site, and no per-component scoped styles:
 give a component's rules their own class names.
@@ -843,8 +843,8 @@ give a component's rules their own class names.
 
   ```rust
   fn main() {
-      pages_build::generate();
-      pages_build::tailwind("styles/app.css");   // minified in release builds
+      sorta_next_build::generate();
+      sorta_next_build::tailwind("styles/app.css");   // minified in release builds
   }
   ```
 
@@ -857,7 +857,7 @@ give a component's rules their own class names.
       include!(concat!(env!("OUT_DIR"), "/styles.rs"));   // CSS, HREF and ASSETS
   }
 
-  // in router(): .merge(pages::assets::routes(styles::ASSETS))
+  // in router(): .merge(sorta_next::assets::routes(styles::ASSETS))
   ```
 
 - The root layout links it: `<link rel="stylesheet" href=(crate::styles::HREF)>`. Pages do
@@ -877,14 +877,14 @@ The three crates are self-contained (no workspace-inherited keys), so they drop 
 Cargo workspace. To add pages to one:
 
 1. Copy, keeping the relative layout:
-   - `crates/pages`, `crates/pages-build`, `crates/pages-macros` (into the workspace's
+   - `crates/sorta-next`, `crates/sorta-next-build`, `crates/sorta-next-macros` (into the workspace's
      crates folder; the paths below assume `crates/`),
    - `vendor/hypertext-macros` and `vendor/hypertext-macros.patch` (into `vendor/`),
    Each crate folder carries its own `rustfmt.toml` (the style it is formatted in), so
    `cargo fmt --check` stays clean for the crates without touching the host's code: copy
    the folders whole, and do not move that file to the workspace root, where it would
    reformat everything else.
-   Leave out `crates/pages/tests/ui` unless the workspace uses the toolchain in this
+   Leave out `crates/sorta-next/tests/ui` unless the workspace uses the toolchain in this
    repository's `rust-toolchain.toml`: its `.stderr` files are compiler output for that
    version, so `cargo test` fails on any other. Copy everything else: no other test reads
    anything outside its own crate.
@@ -909,22 +909,22 @@ Cargo workspace. To add pages to one:
    axum = "0.8"
    tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
    tower-http = { version = "0.7", features = ["fs"] }   # if the site uses it: 0.7, as pages does
-   pages = { path = "../../crates/pages", features = ["export"] }
+   pages = { path = "../../crates/sorta-next", features = ["export"] }
    hypertext = "0.12"
 
    [dev-dependencies]
-   pages = { path = "../../crates/pages", features = ["testing"] }
+   pages = { path = "../../crates/sorta-next", features = ["testing"] }
 
    [build-dependencies]
-   pages-build = { path = "../../crates/pages-build" }
+   sorta-next-build = { path = "../../crates/sorta-next-build" }
    ```
 
    pages uses tower-http 0.7 and brotli 9 (the version tower-http 0.7's compression pulls
    in). A site on another tower-http major links two copies of both; check with
-   `cargo tree -d -e normal -p <site>`. (In this repository, `sites/calendar/tests/dependencies.rs`
+   `cargo tree -d -e normal -p <site>`. (In this repository, `examples/calendar/tests/dependencies.rs`
    checks it against the lockfile.)
-4. Write the site as in "Starting a site". Plain CSS (`pages_build::stylesheet`) needs
-   nothing else; `pages_build::tailwind` needs the Tailwind binary (`TAILWINDCSS_BIN`, or
+4. Write the site as in "Starting a site". Plain CSS (`sorta_next_build::stylesheet`) needs
+   nothing else; `sorta_next_build::tailwind` needs the Tailwind binary (`TAILWINDCSS_BIN`, or
    `tailwindcss` on `PATH`; `just setup` and `tools/` are this repository's).
 
 Rust 1.88 or later is needed (edition 2024 and `let` chains). Checked by building a one-page

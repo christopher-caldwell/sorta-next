@@ -1,6 +1,6 @@
 //! Components for the calendar site.
 
-use pages::prelude::*;
+use sorta_next::prelude::*;
 
 use crate::constants::HOST;
 

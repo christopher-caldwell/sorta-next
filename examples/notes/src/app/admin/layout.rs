@@ -1,4 +1,4 @@
-use pages::prelude::*;
+use sorta_next::prelude::*;
 
 pub fn layout(_meta: &Meta, children: &str) -> Layout {
     Layout::new(rsx! { <section class="border-l-4 border-ink pl-4">(Raw::dangerously_create(children))</section> })
@@ -13,7 +13,7 @@ mod tests {
     #[tokio::test]
     async fn wraps_admin_pages_in_a_section() {
         let request = Request::get("/admin").header("cookie", "admin=1").body(Body::empty()).unwrap();
-        let page = pages::testing::send(&crate::router(), request).await;
+        let page = sorta_next::testing::send(&crate::router(), request).await;
         assert!(page.body.contains(r#"<section class="border-l-4 border-ink pl-4"><h1"#), "{}", page.body);
     }
 }

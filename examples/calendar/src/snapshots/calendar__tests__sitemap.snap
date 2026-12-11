@@ -1,5 +1,5 @@
 ---
-source: sites/calendar/src/tests.rs
+source: examples/calendar/src/tests.rs
 expression: sitemap.body
 ---
 <?xml version="1.0" encoding="UTF-8"?>

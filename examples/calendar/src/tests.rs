@@ -5,7 +5,7 @@
 //! minifies the CSS) does not change every page's snapshot.
 
 use axum::http::{StatusCode, header};
-use pages::testing::{get, internal_links, pretty};
+use sorta_next::testing::{get, internal_links, pretty};
 
 /// Every HTML page, with its snapshot name and expected status.
 const PAGES: [(&str, &str, StatusCode); 5] = [
@@ -64,7 +64,7 @@ async fn scripts_are_served_precompressed_under_one_hashed_prefix() {
     assert_eq!(picker, crate::scripts::PICKER);
     let request =
         Request::get(crate::scripts::BOOKING).header(header::ACCEPT_ENCODING, "br").body(Body::empty()).unwrap();
-    let booking = pages::testing::send(&router, request).await;
+    let booking = sorta_next::testing::send(&router, request).await;
     assert_eq!(booking.headers[header::CONTENT_TYPE], "text/javascript; charset=utf-8");
     assert_eq!(booking.headers[header::CONTENT_ENCODING], "br");
     assert_eq!(booking.headers[header::CACHE_CONTROL], "public, max-age=31536000, immutable");
@@ -133,11 +133,11 @@ async fn internal_links_resolve() {
 async fn content_pages_are_exported_and_served_from_files() {
     assert_eq!(crate::app::FIXED_PATHS, ["/", "/manage", "/privacy", "/sms-terms"]);
     let dir = tempfile::tempdir().unwrap();
-    let report = pages::export::export(crate::site(), crate::app::FIXED_PATHS, dir.path()).await.unwrap();
+    let report = sorta_next::export::export(crate::site(), crate::app::FIXED_PATHS, dir.path()).await.unwrap();
     assert_eq!(report.written.len(), 4, "{report}");
     assert!(report.skipped.is_empty(), "{report}");
 
-    let router = pages::exported::serve(crate::site(), dir.path());
+    let router = sorta_next::exported::serve(crate::site(), dir.path());
     for path in crate::app::FIXED_PATHS {
         let file = get(&router, path).await;
         assert_eq!(file.status, StatusCode::OK, "{path}");
@@ -153,7 +153,7 @@ async fn content_pages_are_exported_and_served_from_files() {
 async fn rendered_pages_are_compressed_when_the_client_accepts_it() {
     use axum::{body::Body, http::Request};
     let request = Request::get("/privacy").header(header::ACCEPT_ENCODING, "gzip").body(Body::empty()).unwrap();
-    let page = pages::testing::send(&crate::router(), request).await;
+    let page = sorta_next::testing::send(&crate::router(), request).await;
     assert_eq!(page.headers[header::CONTENT_ENCODING], "gzip");
     assert_eq!(get(&crate::router(), "/privacy").await.headers.get(header::CONTENT_ENCODING), None);
 }
