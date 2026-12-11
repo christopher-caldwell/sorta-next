@@ -1,6 +1,6 @@
 # Roadmap
 
-Known gaps and candidate work after 0.1.0, roughly in order. Nothing here is promised.
+Known gaps and candidate work after 0.0.2, roughly in order. Nothing here is promised.
 
 - **Rendered pages' validators behind Cloudflare: unknown.** Measured on a proxied site of
   prerendered pages: hashed assets pass through unchanged (strong `ETag`, origin brotli, `304`
@@ -10,7 +10,7 @@ Known gaps and candidate work after 0.1.0, roughly in order. Nothing here is pro
   too it has no validator behind Cloudflare. No site with rendered pages is behind the proxy
   yet, so behaviour is unchanged. Compression memory under Linux is also unmeasured.
 - **Configurable generated paths.** Generated code names `::sorta_next` and
-  `crate::AppState`. 0.1.0 makes a missing dependency fail with a message and documents the
+  `crate::AppState`. 0.0.2 makes a missing dependency fail with a message and documents the
   rest; renaming either would mean threading options through `generate()`, which no site
   has asked for. Left as is on purpose.
 - **Build errors as values.** `generate()` panics, naming both files, on duplicate URLs and

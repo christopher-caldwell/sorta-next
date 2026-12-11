@@ -12,7 +12,7 @@ A site that copied the early `pages` crates into its own repository (a local `pa
 `use pages::...` to `use sorta_next::prelude::*`. What the copies had by hand now exists: the
 validator layer is `sorta_next::validators()`, compression is `sorta_next::compression()`,
 and a page rendered at startup is `sorta_next::fetch` / `fetch_request`. Then follow
-"Upgrading from 0.0.1 to 0.1.0" below, which applies to the first published release.
+"Upgrading from 0.0.1 to 0.0.2" below, which applies to any site on 0.0.1.
 
 ## Before you start
 
@@ -163,12 +163,12 @@ Run every check against the old build and the new server side by side.
 - **Empty attributes** are written `value=""` where the old build may have written `value`:
   the same to a browser.
 
-## Upgrading from 0.0.1 to 0.1.0
+## Upgrading from 0.0.1 to 0.0.2
 
 Every breaking change, in the order you will meet them. Each can be applied by search and
 replace plus `cargo check -p <site>`; the compiler names what is left.
 
-1. **Versions.** `sorta-next = "0.1"`, `sorta-next-build = "0.1"` (and in `[dev-dependencies]`).
+1. **Versions.** `sorta-next = "0.0.2"`, `sorta-next-build = "0.0.2"` (and in `[dev-dependencies]`).
    Remove any `hypertext`, `sorta-next-rsx` or `[patch]` entry; a site never needed them.
 2. **`app::router()` takes the state.**
    ```rust

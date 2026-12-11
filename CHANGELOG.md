@@ -3,9 +3,9 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
-## 0.1.0 (unreleased)
+## 0.0.2 (unreleased)
 
-Breaking changes are listed in MIGRATING.md, "Upgrading from 0.0.1 to 0.1.0".
+Breaking changes are listed in MIGRATING.md, "Upgrading from 0.0.1 to 0.0.2".
 
 - `sorta_next::validators()`: the weak `ETag` and `304` of pages as a layer for any routes
   (`robots.txt`, sitemaps, text routes). Same rules as pages, plus: GET and HEAD only, a body
@@ -55,7 +55,7 @@ Breaking changes are listed in MIGRATING.md, "Upgrading from 0.0.1 to 0.1.0".
 
 ## 0.0.1 (2026-12-11)
 
-First release. The API may change in any release before 0.1.
+First release. Every 0.0.x release may break the API, and cargo treats each 0.0.x as incompatible with the last, so a site moves up by editing its version on purpose.
 
 - File routing: `page.rs`, `layout.rs`, `middleware.rs` and `not_found.rs` under
   `src/app`, with `[param]`, `[...rest]` and `(group)` folders, generated into an axum

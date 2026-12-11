@@ -18,15 +18,15 @@ dependencies with the versions below, and delete what you do not need. A site is
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 serde = { version = "1", features = ["derive"] }
-sorta-next = { version = "0.1", features = ["export"] }   # export: the `export` subcommand
+sorta-next = { version = "0.0.2", features = ["export"] }   # export: the `export` subcommand
 
 [dev-dependencies]
-sorta-next = { version = "0.1", features = ["testing"] }
+sorta-next = { version = "0.0.2", features = ["testing"] }
 insta = "1"
 tempfile = "3"                    # for tests that export
 
 [build-dependencies]
-sorta-next-build = "0.1"
+sorta-next-build = "0.0.2"
 ```
 
 Nothing else: `rsx!` reaches its runtime through `sorta-next`, so a site never names
@@ -608,7 +608,7 @@ HTML tags, with these differences from HTML and JSX:
 | `cannot find value `FOO` in module `scripts`` | No `scripts/foo.js`, or the name is spelled differently | The constant is the file's path, upper-cased, with `_` for `/`, `-` and `.`: `scripts/forms/enhance-form.js` is `FORMS_ENHANCE_FORM`. |
 | A test panics: `GET /x answered with a `Page` that no layout wrapped` | A route in `main.rs` returned a `Page` (often `not_found()`) | Move the handler into `src/app/.../page.rs` returning `Response`; see "A page that may not exist". |
 | `cannot find type `AppState` in the crate root` | | Define `pub struct AppState` in `main.rs`. |
-| ``sorta-next-build: the generated routes call `::sorta_next` ...`` | `sorta-next` missing from `[dependencies]`, or renamed | Add `sorta-next = "0.1"` under its own name. |
+| ``sorta-next-build: the generated routes call `::sorta_next` ...`` | `sorta-next` missing from `[dependencies]`, or renamed | Add `sorta-next = "0.0.2"` under its own name. |
 | `` this function takes 1 argument but 0 arguments were supplied `` at `app::router()` | 0.0.1 call | `app::router(&state)`. |
 | ``sorta-next-build: the crate `x` has no .../src/app folder`` | `build.rs` calls `generate()` before `src/app` exists | Create `src/app` with a `page.rs`. |
 | A test panics: ``the page at /x gave no `my_site::Shell`, which its layout requires`` | The page forgot `.with(Shell { ... })` | Add `.with(...)` to that page's `Page`. |
