@@ -398,7 +398,7 @@ body and all.
 use sorta_next::prelude::*;
 
 pub fn layout(meta: &Meta, children: &Markup) -> impl Renderable {
-    rsx_borrow! {
+    rsx! {
         <!DOCTYPE html>
         <html lang="en">
             <head>
@@ -412,13 +412,16 @@ pub fn layout(meta: &Meta, children: &Markup) -> impl Renderable {
 }
 ```
 
+A layout builds with `rsx!`, not `rsx_borrow!`: `&Meta` and `&Markup` are `Copy`, and `rsx!`
+owns any `let` binding the layout computes first (a full title, a canonical URL).
+
 A layout cannot take extra props from a page. A nested layout that needs something in
 `<head>` returns a `Layout` instead; the markup is appended to `meta.head` after the page's
 own:
 
 ```rust
 pub fn layout(meta: &Meta, children: &Markup) -> Layout {
-    Layout::new(rsx_borrow! { <article>(children)</article> })
+    Layout::new(rsx! { <article>(children)</article> })
         .head(rsx! { <link rel="stylesheet" href="/docs.css"> })
 }
 ```

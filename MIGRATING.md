@@ -168,7 +168,9 @@ Run every check against the old build and the new server side by side.
 Every breaking change, in the order you will meet them. Each can be applied by search and
 replace plus `cargo check -p <site>`; the compiler names what is left.
 
-1. **Versions.** `sorta-next = "0.0.2"`, `sorta-next-build = "0.0.2"` (and in `[dev-dependencies]`).
+1. **Versions.** `sorta-next = "0.0.2"`, `sorta-next-build = "0.0.2"` (and in `[dev-dependencies]`),
+   in whichever manifest names them (the workspace root or a member crate). Then
+   `cargo update -p sorta-next -p sorta-next-build`; the macro and rsx crates follow.
    Remove any `hypertext`, `sorta-next-rsx` or `[patch]` entry; a site never needed them.
 2. **`app::router()` takes the state.**
    ```rust
@@ -179,6 +181,7 @@ replace plus `cargo check -p <site>`; the compiler names what is left.
    app::router(&state).merge(...).with_state(state)
    ```
    A site that builds the router in several places (tests, `site()`) changes each call.
+   The state exists before the call and is `Clone`, as `with_state` already required.
 3. **`middleware.rs` takes the state.**
    ```rust
    // before
@@ -187,6 +190,9 @@ replace plus `cargo check -p <site>`; the compiler names what is left.
    pub fn middleware(router: Router<AppState>, _state: &AppState) -> Router<AppState> { ... }
    ```
    (name it `state` and use `from_fn_with_state(state.clone(), f)` if a layer needs it).
+   A layer that answers with a page this same router renders at startup (a rate limiter's
+   or a fallback's copy of a page) stays outside `app::router`: as folder middleware it
+   would also catch the startup fetch.
 4. **Layouts take `&Markup` and return `impl Renderable`.**
    ```rust
    // before
@@ -196,13 +202,20 @@ replace plus `cargo check -p <site>`; the compiler names what is left.
    }
    // after
    pub fn layout(meta: &Meta, children: &Markup) -> impl Renderable {
-       rsx_borrow! { <head>(&meta.head)</head> <main>(children)</main> }
+       rsx! { <head>(&meta.head)</head> <main>(children)</main> }
    }
    ```
-   A nested layout that returned `Layout` keeps returning it: `Layout::new(rsx_borrow! { ... })`.
+   Use `rsx!`, not `rsx_borrow!`: `rsx!` takes ownership of the layout's `let` bindings
+   (a title, a canonical URL), and `&Meta` and `&Markup` are `Copy`, so it compiles as
+   written. `rsx_borrow!` fails with "closure may outlive the current function" (E0373)
+   once the layout has a `let` binding or hands `children` to a helper. Do not name lifetimes on the layout.
+   A helper the layout calls changes the same way: it takes `children: &Markup`, takes any
+   head as `impl Renderable` by value (a `&impl Renderable` of a temporary fails with E0700),
+   returns `impl Renderable` and builds with `rsx!`.
+   A nested layout that returned `Layout` keeps returning it: `Layout::new(rsx! { ... })`.
    `meta.head` is a `Markup`, no longer a `String`; format it with `(&meta.head)`. Code
    that built a `String` from `children` (`format!("<div>{children}</div>")`) becomes an
-   `rsx_borrow!` block. `Markup` has `is_empty()` and nothing else: there is no way to get
+   `rsx!` block. `Markup` has `is_empty()` and nothing else: there is no way to get
    a `&str` out, on purpose.
 5. **Text given as markup is escaped now.** `Page::new`, `Page::head` and `Layout::new` take
    `impl Renderable`, not `impl IntoHtml`, and a `String` is text.
@@ -234,6 +247,19 @@ replace plus `cargo check -p <site>`; the compiler names what is left.
    `Skipped` and `Error` are `#[non_exhaustive]`: matching on one needs a `_` arm, and
    `Written { html, br, gz }` is `Written { path, file, bytes, br: Option<usize>, gz: Option<usize> }`.
    `export(router, app::FIXED_PATHS, dir)` is unchanged.
+   - A check for "is this directory an export" (`MARKER_FILE`, a hand-written `is_export`)
+     becomes `exported::Dir::open(dir)?`. Its error names the directory, so a startup
+     check returns it as is; `Dir` says how many pages and files it serves, for a log line.
+   - Other GET routes (`robots.txt`, a sitemap) are exported only when named:
+     `export::Routes::new(app::FIXED_PATHS).file("/robots.txt")`. The old call keeps
+     working and leaves them rendered per request. `Report::written` then holds pages and
+     files together.
+   - A route you add to `Routes` is rendered once, at export. One that reads the clock
+     (a `security.txt` with an `Expires:` date) is fixed at build time and goes stale
+     without a deploy.
+   - Exported pages' ETags end `-id`, `-br` or `-gz` (the plain one ended `-html`), and
+     exported files gain an `ETag` and `Last-Modified`. A test or CDN rule that pinned an
+     old ETag changes.
 10. **`Meta`, `assets::Asset`, `Fetched`, `Written` and `Skipped` are `#[non_exhaustive]`.**
     A site constructs none of them (a test that built a `Meta` by struct literal renders a
     page through the router instead, as `get` does). A struct pattern needs `..`.
@@ -242,8 +268,13 @@ replace plus `cargo check -p <site>`; the compiler names what is left.
 12. **`sorta_next_build::generate_from` is private.** Call `generate()` from `build.rs`.
 13. **The validator covers every 200 GET/HEAD answer under `src/app`**, not only a `Page`
     (JSON and file answers get a weak `ETag` now), and no longer a POST's answer. Nothing to
-    change unless a test asserted the absence of an `etag`.
+    change unless a test asserted the absence of an `etag`, or recorded a 304's headers:
+    the validator's 304 carries the `etag` and the response's other headers
+    (`cache-control`, `vary`, whatever layers add) but no `content-type`.
 14. **`compression()` is unchanged** (the fastest level). New: `compression_level(q)` for
     another quality, and one `compression()` over everything now handles a `ServeDir` of media,
     ranges and precompressed files, so a site that built its own `CompressionLayer` with a
     predicate for them can drop it.
+15. **New: `validators()`** gives routes outside `src/app` (`robots.txt`, a sitemap,
+    `security.txt`) the same weak `ETag` and 304, in place of a hand-made layer. Put it on
+    a router of its own and merge that, so the pages are not wrapped twice.
