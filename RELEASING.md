@@ -51,3 +51,20 @@ main. Record the live revision and rollback deployment ID before changing anythi
   and revert the site change on main. Check compatibility first if the deployment
   also included migrations. Keep release-specific evidence with the PR or rollout
   report so this guide stays reusable.
+
+## Measuring impact
+
+For a resource comparison, save each deployment's actual start time while it is
+live. Railway's deployment update time can change when it is replaced. In the
+linked service, get timestamped samples for both versions with the same interval.
+
+```sh
+railway metrics --environment production --service "$service" \
+  --since "$start" --until "$end" --cpu --memory --http --raw --json
+```
+
+Compare equal windows at the same process age, excluding the handoff. Report
+request counts alongside average CPU and memory. Separate the warm pre-deploy
+reading from this comparison. A restart clears caches, so check process and file
+cache logs where available before attributing savings. For a lasting cost claim,
+compare full days with similar traffic. Label controlled tests separately.
