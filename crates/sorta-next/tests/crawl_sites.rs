@@ -10,7 +10,7 @@ use axum::{
     extract::Request,
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
-    routing::{any_service, get},
+    routing::get,
 };
 use sorta_next::{Layout, Markup, Meta, Page, crawl::Crawl, export, exported, testing};
 use support::{doc, html, raw};
@@ -100,15 +100,20 @@ async fn assert_clean(router: &Router, path: &str, content_type: &str, stable: b
     assert_only_file_headers(path, &get, content_type);
     let head = testing::send(router, Request::head(path).body(axum::body::Body::empty()).unwrap()).await;
     assert_eq!(head.status, StatusCode::OK, "{path}");
+    assert!(head.body.is_empty());
     assert!(!head.headers.contains_key(header::ALLOW), "HEAD {path}: {:?}", head.headers);
     if !stable {
         return; // the body changes per request (a date, a database): no 304 to compare
     }
+    assert_eq!(head.headers[header::CONTENT_LENGTH], get.headers[header::CONTENT_LENGTH]);
+    assert_eq!(head.headers[header::ETAG], get.headers[header::ETAG]);
     let tag = get.headers[header::ETAG].clone();
-    let conditional = Request::get(path).header(header::IF_NONE_MATCH, tag).body(axum::body::Body::empty()).unwrap();
-    let not_modified = testing::send(router, conditional).await;
-    assert_eq!(not_modified.status, StatusCode::NOT_MODIFIED, "{path}");
-    assert!(!not_modified.headers.contains_key(header::ALLOW), "304 {path}: {:?}", not_modified.headers);
+    for request in [Request::get(path), Request::head(path)] {
+        let conditional = request.header(header::IF_NONE_MATCH, &tag).body(axum::body::Body::empty()).unwrap();
+        let not_modified = testing::send(router, conditional).await;
+        assert_eq!(not_modified.status, StatusCode::NOT_MODIFIED, "{path}");
+        assert!(!not_modified.headers.contains_key(header::ALLOW), "304 {path}: {:?}", not_modified.headers);
+    }
 }
 
 #[tokio::test]
@@ -156,16 +161,13 @@ async fn calendar_shape_renders_exports_and_serves() {
     assert!(testing::get(&served, "/.well-known/security.txt").await.text().contains("\nExpires: 20"));
 }
 
-/// An RP-style site: the crawl routes are installed on the pages, and mounted at two paths
-/// with `any_service`; the site's own `robots.txt` route sits beside them; validators wrap
-/// those, the pages are merged in after, and a serving layer merges the result and then sets
-/// its own `ServeDir` fallback.
+/// RP installs the crawler routes beside its own robots handler before the outer file fallback.
 #[tokio::test]
 async fn rp_shape_survives_an_outer_fallback() {
     let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let calls = counter.clone();
-    let pages = pages();
-    let crawl_service = Crawl::new(ORIGIN)
+    let pages = pages().route("/robots.txt", get(|| async { "User-Agent: Googlebot\nDisallow: /internal/\n" }));
+    let site = Crawl::new(ORIGIN)
         .pages(PAGES)
         .exclude(["/privacy"])
         .security("security@example.com")
@@ -173,13 +175,8 @@ async fn rp_shape_survives_an_outer_fallback() {
             let n = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             std::future::ready(vec![format!("/homes-for-sale/city-{n}")])
         })
-        .install(pages.clone());
-    let site = Router::new()
-        .route("/robots.txt", get(|| async { "User-Agent: Googlebot\nDisallow: /internal/\n" }))
-        .route("/sitemap.xml", any_service(crawl_service.clone()))
-        .route("/.well-known/security.txt", any_service(crawl_service))
-        .layer(sorta_next::validators())
-        .merge(pages);
+        .install(pages)
+        .layer(sorta_next::validators());
     let files = static_dir();
     // `serving::app`: merge the pages in, then set the fallback.
     let router = Router::new()

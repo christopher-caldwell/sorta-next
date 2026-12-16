@@ -3,6 +3,19 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
+## 0.0.5 (2026-12-15)
+
+- Export checks reserved paths, compressed copies and file versus directory conflicts before
+  clearing an existing export. Both the writer and reader verify the export marker.
+- Export rejects responses with private or no-store cache policy, Set-Cookie or X-Robots-Tag
+  instead of silently losing those directives. Apply shared headers outside file serving.
+- Concurrent sitemap requests share the first successful scan. Failed scans remain retryable.
+- Crawler HEAD responses retain the GET length and validator for stable content. Rendered
+  responses and stored representations share weak ETag comparison.
+- Layouts retain the updated request path and status in the response's `Meta`.
+- Distinct URLs such as `/foo-bar` and `/foo_bar` generate distinct Rust names. A missing
+  runtime dependency uses Rust's own diagnostic.
+
 ## 0.0.4 (2026-12-11)
 
 Nothing that compiled on 0.0.3 stops compiling. MIGRATING.md, "Upgrading from 0.0.3 to 0.0.4".

@@ -99,16 +99,31 @@ async fn validate(mark: bool, request: Request, next: Next) -> Response {
     let Ok(bytes) = to_bytes(body, MAX_BODY).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    let tag = tag_of(&bytes);
-    if conditional.is_some_and(|sent| matches(&sent, &tag)) {
+    let (tag, length) = match parts.extensions.remove::<HeadTag>() {
+        Some(HeadTag(tag, length)) => (tag, length),
+        None => (tag_of(&bytes), bytes.len()),
+    };
+    if conditional
+        .as_ref()
+        .and_then(|sent| sent.to_str().ok())
+        .is_some_and(|sent| crate::negotiate::none_match(sent, &tag))
+    {
         parts.status = StatusCode::NOT_MODIFIED;
         strip_representation(&mut parts.headers);
         parts.headers.insert(header::ETAG, tag);
         return Response::from_parts(parts, Body::empty());
     }
     parts.headers.insert(header::ETAG, tag);
-    parts.headers.insert(header::CONTENT_LENGTH, HeaderValue::from(bytes.len()));
+    parts.headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
     Response::from_parts(parts, Body::from(bytes))
+}
+
+/// Metadata for a crawler HEAD whose body may be removed by an inner router.
+#[derive(Clone)]
+pub(crate) struct HeadTag(HeaderValue, usize);
+
+pub(crate) fn head_tag(bytes: &[u8]) -> Option<HeadTag> {
+    (bytes.len() <= MAX_BODY).then(|| HeadTag(tag_of(bytes), bytes.len()))
 }
 
 /// `W/"<16 hex digits>"`: a weak tag, since the same page goes out under more than one
@@ -120,16 +135,6 @@ pub(crate) fn tag_of(html: &[u8]) -> HeaderValue {
     HeaderValue::from_str(&format!("W/\"{:016x}\"", hasher.finish())).expect("hex is a valid header value")
 }
 
-/// Weak comparison (RFC 9110, 13.1.2): `W/` is ignored on both sides, and `*` matches.
-fn matches(sent: &HeaderValue, tag: &HeaderValue) -> bool {
-    let Ok(sent) = sent.to_str() else { return false };
-    let opaque = |tag: &str| tag.trim().trim_start_matches("W/").to_owned();
-    let ours = opaque(tag.to_str().expect("the tag is ASCII"));
-    sent.trim() == "*" || sent.split(',').any(|sent| opaque(sent) == ours)
-}
-
-/// Whether any `cache-control` header has the `no-store` directive (names are
-/// case-insensitive, RFC 9111 5.2).
 fn no_store(headers: &HeaderMap) -> bool {
     headers
         .get_all(header::CACHE_CONTROL)
@@ -157,9 +162,9 @@ mod tests {
         let raw = tag.to_str().unwrap().to_owned();
         let strong = raw.trim_start_matches("W/").to_owned();
         for sent in [raw.clone(), strong, format!("\"x\", {raw}"), "*".to_owned()] {
-            assert!(matches(&HeaderValue::from_str(&sent).unwrap(), &tag), "{sent}");
+            assert!(crate::negotiate::none_match(&sent, &tag), "{sent}");
         }
-        assert!(!matches(&HeaderValue::from_static("W/\"0000000000000000\""), &tag));
+        assert!(!crate::negotiate::none_match("W/\"0000000000000000\"", &tag));
         assert_eq!(tag_of(b"<p>A</p>"), tag, "the same HTML, the same tag");
         assert_ne!(tag_of(b"<p>B</p>"), tag);
     }

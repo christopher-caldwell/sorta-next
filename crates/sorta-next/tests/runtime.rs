@@ -49,7 +49,9 @@ async fn meta_path_is_the_request_path() {
     let router = sorta_next::__private::with_layout(router, |meta: &Meta, _: &Markup| doc(meta.path.clone()));
     assert_eq!(testing::get(&router, "/blog/first-post").await.body, "/blog/first-post");
     // The query string is not part of the path.
-    assert_eq!(testing::get(&router, "/blog/x?y=1").await.body, "/blog/x");
+    let page = testing::get(&router, "/blog/x?y=1").await;
+    assert_eq!(page.body, "/blog/x");
+    assert_eq!(page.extensions.get::<Meta>().unwrap().path, "/blog/x");
 }
 
 #[tokio::test]

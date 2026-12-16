@@ -20,7 +20,9 @@ The docs are written so an LLM can author a site and a person can review it:
 
 Source: <https://github.com/christopher-caldwell/sorta-next>.
 
-0.0.4. Used by ported sites. Every 0.0.x release may break the API (CHANGELOG lists each break, MIGRATING how to move up), and cargo treats each 0.0.x as incompatible with the last, so a site moves up by editing its version on purpose.
+The public API is stable from 0.0.4 onward. Cargo treats each 0.0.x as a separate
+compatibility range, so sites upgrade explicitly. See [CHANGELOG.md](CHANGELOG.md) for
+behavior changes and [MIGRATING.md](MIGRATING.md) for earlier upgrades.
 Rust 1.88 or later.
 
 ## Quick start
@@ -28,12 +30,12 @@ Rust 1.88 or later.
 ```toml
 # Cargo.toml
 [dependencies]
-sorta-next = "0.0.4"
+sorta-next = "0.0.5"
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [build-dependencies]
-sorta-next-build = "0.0.4"
+sorta-next-build = "0.0.5"
 ```
 
 ```rust
@@ -68,8 +70,6 @@ pub async fn page() -> Page {
 `cargo run`, then open <http://127.0.0.1:4020>. Add a `src/app/layout.rs` for the
 document around every page, more folders with a `page.rs` for more URLs, and see
 [CONVENTIONS.md](CONVENTIONS.md), "Starting a site", for styles, scripts, export and tests.
-Before 0.0.4 is on crates.io, depend on a checkout by path (CONVENTIONS, "From a local
-checkout").
 
 ## Examples
 

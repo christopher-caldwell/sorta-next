@@ -10,8 +10,8 @@ Known gaps and candidate work after 0.0.2, roughly in order. Nothing here is pro
   too it has no validator behind Cloudflare. No site with rendered pages is behind the proxy
   yet, so behaviour is unchanged. Compression memory under Linux is also unmeasured.
 - **Configurable generated paths.** Generated code names `::sorta_next` and
-  `crate::AppState`. 0.0.2 makes a missing dependency fail with a message and documents the
-  rest; renaming either would mean threading options through `generate()`, which no site
+  `crate::AppState`. The compiler error for a missing dependency is covered in CONVENTIONS.md.
+  Renaming either would mean threading options through `generate()`, which no site
   has asked for. Left as is on purpose.
 - **Build errors as values.** `generate()` panics, naming both files, on duplicate URLs and
   other layout mistakes; under `build.rs` that is the build error. `generate_from` is

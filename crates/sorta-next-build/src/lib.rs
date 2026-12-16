@@ -57,33 +57,10 @@ pub fn generate() {
         fail(&missing_app_message(&env::var("CARGO_PKG_NAME").unwrap_or_default(), &root));
     }
 
-    check_dependency(Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()));
-
     let code = generate_from(&root);
 
     let dest = PathBuf::from(env::var("OUT_DIR").unwrap()).join("routes.rs");
     fs::write(dest, code).unwrap();
-}
-
-/// The generated code names `::sorta_next` and `crate::AppState`; say so here, in words, when
-/// the dependency is missing or renamed, instead of leaving rustc's "unresolved path" errors
-/// in `routes.rs`.
-fn check_dependency(manifest_dir: &Path) {
-    let Ok(manifest) = fs::read_to_string(manifest_dir.join("Cargo.toml")) else { return };
-    if let Some(message) = dependency_message(&manifest) {
-        fail(&message);
-    }
-}
-
-fn dependency_message(manifest: &str) -> Option<String> {
-    if manifest.contains("sorta-next") || manifest.contains("sorta_next") {
-        return None;
-    }
-    Some(
-        "sorta-next-build: the generated routes call `::sorta_next`, but this crate's Cargo.toml has no `sorta-next` dependency. \
-         Add `sorta-next` under [dependencies] (not renamed), and define `AppState` at the crate root (`pub struct AppState {}` is enough)."
-            .to_owned(),
-    )
 }
 
 fn missing_app_message(package: &str, root: &Path) -> String {
@@ -302,6 +279,7 @@ fn fail(message: &str) -> ! {
 
 #[derive(Default)]
 struct Output {
+    next_id: usize,
     mods: String,
     fns: String,
     routes: Vec<String>,
@@ -311,11 +289,9 @@ struct Output {
 
 /// Emits the router function for one directory and returns its name.
 fn visit(dir: &Path, segments: &[String], out: &mut Output) -> String {
-    let ident = if segments.is_empty() {
-        "root".to_string()
-    } else {
-        segments.iter().map(|s| sanitize(s)).collect::<Vec<_>>().join("__")
-    };
+    // Sorted traversal gives each folder a unique private name, even for /foo-bar and /foo_bar.
+    let ident = out.next_id.to_string();
+    out.next_id += 1;
     let url = url(segments);
 
     let mut body = String::from("    #[allow(unused_mut)]\n    let mut router = ::axum::Router::new();\n");
@@ -454,20 +430,14 @@ fn url(segments: &[String]) -> String {
     url
 }
 
-fn sanitize(segment: &str) -> String {
-    segment.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_manifest_without_sorta_next_is_told_what_to_add() {
-        assert!(
-            dependency_message("[package]\nname = \"x\"\n[dependencies]\naxum = \"0.8\"\n")
-                .unwrap()
-                .contains("Add `sorta-next`")
-        );
-        assert!(dependency_message("[dependencies]\nsorta-next = \"0.0.4\"\n").is_none());
+    fn distinct_urls_have_distinct_rust_names() {
+        let dir = app(&["page.rs", "foo-bar/page.rs", "foo_bar/page.rs", "root/page.rs"]);
+        let code = generate_from(dir.path());
+        let modules: std::collections::HashSet<_> = code.lines().filter(|line| line.starts_with("mod page_")).collect();
+        assert_eq!(modules.len(), 4, "{code}");
     }
 
     #[test]
@@ -530,13 +500,11 @@ mod tests {
         let dir = app(&["page.rs", "blog/[slug]/page.rs"]);
         let code = generate_from(dir.path());
         let lines = lines(&code);
-        assert!(lines.contains(&r#"router = router.route("/", ::axum::routing::get(page_root::page));"#));
-        assert!(
-            lines.contains(&r#"router = router.route("/blog/{slug}", ::axum::routing::get(page_blog___slug_::page));"#)
-        );
+        assert!(lines.contains(&r#"router = router.route("/", ::axum::routing::get(page_0::page));"#));
+        assert!(lines.contains(&r#"router = router.route("/blog/{slug}", ::axum::routing::get(page_2::page));"#));
         assert!(code.contains("//   GET /\n//   GET /blog/{slug}\n"));
         let page_file = dir.path().join("blog/[slug]/page.rs");
-        assert!(code.contains(&format!("#[path = {:?}]\nmod page_blog___slug_;", page_file.display().to_string())));
+        assert!(code.contains(&format!("#[path = {:?}]\nmod page_2;", page_file.display().to_string())));
     }
 
     #[test]
@@ -544,17 +512,17 @@ mod tests {
         let dir = app(&["layout.rs", "page.rs", "legal/layout.rs", "legal/terms/page.rs"]);
         let code = generate_from(dir.path());
         let lines = lines(&code);
-        assert!(lines.contains(&"::sorta_next::__private::with_layout(router, layout_root_layout)"));
-        assert!(lines.contains(&"::sorta_next::__private::with_layout(router, layout_legal_layout)"));
+        assert!(lines.contains(&"::sorta_next::__private::with_layout(router, layout_0_layout)"));
+        assert!(lines.contains(&"::sorta_next::__private::with_layout(router, layout_1_layout)"));
         // The legal layout is applied in the legal router, which the root router merges and
         // then wraps in its own layout: innermost first.
-        let legal_fn = code.split("fn router_legal(").nth(1).unwrap();
+        let legal_fn = code.split("fn router_1(").nth(1).unwrap();
         let legal_body = legal_fn.split("\n}\n").next().unwrap();
-        assert!(legal_body.contains("router = router.merge(router_legal__terms(state));"));
-        assert!(legal_body.contains("layout_legal_layout"));
-        assert!(!legal_body.contains("layout_root_layout"));
+        assert!(legal_body.contains("router = router.merge(router_2(state));"));
+        assert!(legal_body.contains("layout_1_layout"));
+        assert!(!legal_body.contains("layout_0_layout"));
         // A directory without a layout returns its router unwrapped.
-        let terms_fn = code.split("fn router_legal__terms(").nth(1).unwrap();
+        let terms_fn = code.split("fn router_2(").nth(1).unwrap();
         let terms_body = terms_fn.split("\n}\n").next().unwrap();
         assert!(!terms_body.contains("with_layout"));
         assert!(terms_body.trim_end().ends_with("router"));
@@ -571,13 +539,13 @@ mod tests {
             "admin/users/page.rs",
         ]);
         let code = generate_from(dir.path());
-        let admin_fn = code.split("fn router_admin(").nth(1).unwrap();
+        let admin_fn = code.split("fn router_1(").nth(1).unwrap();
         let admin_body = admin_fn.split("\n}\n").next().unwrap();
-        let merged = admin_body.find("router = router.merge(router_admin__users(state));").unwrap();
-        let wrapped = admin_body.find("router = middleware_admin::middleware(router, state);").unwrap();
-        let laid_out = admin_body.find("::sorta_next::__private::with_layout(router, layout_admin_layout)").unwrap();
+        let merged = admin_body.find("router = router.merge(router_2(state));").unwrap();
+        let wrapped = admin_body.find("router = middleware_1::middleware(router, state);").unwrap();
+        let laid_out = admin_body.find("::sorta_next::__private::with_layout(router, layout_1_layout)").unwrap();
         assert!(merged < wrapped && wrapped < laid_out, "children, then middleware, then layout:\n{admin_body}");
-        let root_fn = code.split("fn router_root(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        let root_fn = code.split("fn router_0(").nth(1).unwrap().split("\n}\n").next().unwrap();
         assert!(!root_fn.contains("middleware"), "only its own folder");
         assert!(code.contains("//   middleware /admin\n"), "{code}");
     }
@@ -596,7 +564,7 @@ mod tests {
         let dir = app(&["page.rs", "not_found.rs", "docs/not_found.rs", "docs/page.rs"]);
         let code = generate_from(dir.path());
         assert_eq!(code.matches(".fallback(").count(), 1);
-        assert!(lines(&code).contains(&"router = router.fallback(not_found_root::page);"));
+        assert!(lines(&code).contains(&"router = router.fallback(not_found_0::page);"));
         assert!(!code.contains("not_found_docs"));
         assert!(code.contains("//   fallback not_found\n"));
     }
@@ -608,8 +576,8 @@ mod tests {
         let routes: Vec<&str> = code.lines().filter(|l| l.starts_with("//   ")).collect();
         assert_eq!(routes, ["//   GET /", "//   GET /about", "//   GET /blog/{slug}"]);
         assert!(!code.contains(r#".route("/blog","#));
-        assert!(code.contains("fn router_blog("));
-        assert!(code.contains("router = router.merge(router_blog___slug_(state));"));
+        assert!(code.contains("fn router_1("));
+        assert!(code.contains("router = router.merge(router_2(state));"));
     }
 
     #[test]
@@ -648,11 +616,11 @@ mod tests {
         let code = generate_from(dir.path());
         let lines = lines(&code);
         assert!(lines.contains(
-            &r#"router = router.route("/new", ::axum::routing::get(page_new::page).post(page_new::post).put(page_new::put));"#
+            &r#"router = router.route("/new", ::axum::routing::get(page_2::page).post(page_2::post).put(page_2::put));"#
         ), "{code}");
-        assert!(lines.contains(&r#"router = router.route("/about", ::axum::routing::get(page_about::page));"#));
+        assert!(lines.contains(&r#"router = router.route("/about", ::axum::routing::get(page_1::page));"#));
         assert!(code.contains("//   GET /new\n//   POST /new\n//   PUT /new\n"));
-        assert!(lines.contains(&"pub use not_found_root::page as not_found;"));
+        assert!(lines.contains(&"pub use not_found_0::page as not_found;"));
     }
 
     #[test]

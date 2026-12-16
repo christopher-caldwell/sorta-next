@@ -31,8 +31,11 @@ pub(crate) fn accepts(accept_encoding: &str, coding: &str) -> bool {
 /// Whether an `If-None-Match` value matches `etag` (weak comparison, as RFC 9110 says for
 /// this header).
 pub(crate) fn none_match(tags: &str, etag: &HeaderValue) -> bool {
-    let etag = etag.to_str().unwrap_or("");
-    tags.split(',').map(str::trim).any(|tag| tag == "*" || tag.trim_start_matches("W/") == etag)
+    fn opaque(tag: &str) -> &str {
+        tag.strip_prefix("W/").unwrap_or(tag)
+    }
+    let Ok(etag) = etag.to_str() else { return false };
+    tags.trim() == "*" || tags.split(',').any(|tag| opaque(tag.trim()) == opaque(etag))
 }
 
 /// The `Accept-Encoding` value of a request, or `""`.

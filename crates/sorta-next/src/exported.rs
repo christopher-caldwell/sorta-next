@@ -47,9 +47,19 @@ pub(crate) const MARKER_FILE: &str = ".sorta-next-export";
 
 /// What the marker file says first. The lines after it, `file<TAB>/path<TAB>content-type`,
 /// are the extra routes the export wrote.
-#[cfg(feature = "export")]
 pub(crate) const MARKER_TEXT: &str =
     "Written by `<site> export`. The next export deletes everything in this directory.";
+
+pub(crate) fn read_marker(dir: &Path) -> io::Result<String> {
+    let path = dir.join(MARKER_FILE);
+    if fs::symlink_metadata(&path)?.is_file() {
+        let marker = fs::read_to_string(path)?;
+        if marker.lines().next() == Some(MARKER_TEXT) {
+            return Ok(marker);
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::InvalidData, format!("invalid {MARKER_FILE} file")))
+}
 
 /// The content type of an exported page.
 const HTML: &str = "text/html; charset=utf-8";
@@ -178,7 +188,7 @@ impl Dir {
     pub fn open(dir: impl AsRef<Path>) -> io::Result<Self> {
         let dir = dir.as_ref();
         let located = |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", dir.display()));
-        let marker = match fs::read_to_string(dir.join(MARKER_FILE)) {
+        let marker = match read_marker(dir) {
             Ok(marker) => marker,
             Err(error) if error.kind() == io::ErrorKind::NotFound && !dir.exists() => {
                 return Err(io::Error::new(

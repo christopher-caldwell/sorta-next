@@ -355,3 +355,14 @@ unchanged: `Crawl::install` keeps its signature.
   at startup, naming the path and saying what to do: serve that file with `get(handler)`
   (which still wins), or remove it. A `get` route or a file in a `ServeDir` fallback at those
   paths wins as before, except that a `get` route that answers `404` itself now wins too.
+
+## Upgrading from 0.0.4 to 0.0.5
+
+Set both `sorta-next` and `sorta-next-build` to `0.0.5`. Run
+`cargo update -p sorta-next -p sorta-next-build` in the site workspace and commit
+the lockfile. Rebuild the image including its export. No handler changes are required.
+
+If export refuses a path, reserve the marker and page indexes for the framework and
+keep files out of paths needed as directories. Use a fresh output directory if the
+marker is invalid. Keep private or cookie-setting responses dynamic. Move shared
+response headers such as `X-Robots-Tag` outside file serving.

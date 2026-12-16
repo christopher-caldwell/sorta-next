@@ -12,6 +12,7 @@
 //! and serves the result with [`sorta_next::exported::serve`](crate::exported::serve).
 
 use std::{
+    collections::HashMap,
     fmt, fs,
     io::{self, Write as _},
     path::{Path, PathBuf},
@@ -20,12 +21,12 @@ use std::{
 use axum::{
     Router,
     body::Body,
-    http::{Request, StatusCode},
+    http::{Request, StatusCode, header},
 };
 
 use crate::{
     Prerender,
-    exported::{Bypass, MARKER_FILE, MARKER_TEXT, file_path, page_dir},
+    exported::{Bypass, MARKER_FILE, MARKER_TEXT, file_path, page_dir, read_marker},
 };
 
 /// Brotli's best quality, and its largest window (4 MiB) that common decoders accept.
@@ -166,6 +167,11 @@ pub enum Error {
     BadPath(String),
     /// A file that is also a page, or a folder of one, or two routes that write the same file.
     Clash(String),
+    /// The file response would discard a policy or cookie.
+    UnsupportedHeader {
+        path: String,
+        name: &'static str,
+    },
     Io {
         path: PathBuf,
         error: io::Error,
@@ -177,7 +183,7 @@ impl fmt::Display for Error {
         match self {
             Error::UnsafeDir(dir) => write!(
                 f,
-                "refusing to export into {}: it is not empty and has no {MARKER_FILE} file, so no earlier export wrote it. Export deletes everything in its directory; give it a new or empty one.",
+                "refusing to export into {}: it is not empty and has no valid {MARKER_FILE} file. Export deletes everything in its directory; give it a new or empty one.",
                 dir.display()
             ),
             Error::Status { path, status, file: false } => write!(
@@ -194,7 +200,11 @@ impl fmt::Display for Error {
             ),
             Error::Clash(path) => write!(
                 f,
-                "{path} cannot be exported as a file: it is also a page or the folder of one, or another route writes the same file."
+                "conflicting export paths: {path}. A file cannot also be a page, a directory or a reserved export file."
+            ),
+            Error::UnsupportedHeader { path, name } => write!(
+                f,
+                "{path} sets {name}, which an exported file cannot reproduce. Keep this route dynamic or apply the policy outside exported::serve."
             ),
             Error::Io { path, error } => write!(f, "{}: {error}", path.display()),
         }
@@ -221,6 +231,10 @@ fn io(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
 /// gzip copy (`.gz`, level 9) where that is smaller. Unmarked pages are skipped. Pass
 /// `app::FIXED_PATHS`, every page URL without a path parameter, or [`Routes`] built from it.
 ///
+/// Export refuses private or no-store responses, Set-Cookie and X-Robots-Tag. Keep private
+/// routes dynamic and apply common policy outside file serving. The marker, page indexes
+/// and compressed variants are reserved during output validation.
+///
 /// `dir` ends up holding this export and nothing else: if it exists, everything in it is
 /// deleted first, but only if an earlier export wrote it (it has the marker file) or it is
 /// empty. Everything is rendered before anything is deleted, so a failing page leaves the
@@ -245,19 +259,21 @@ pub async fn export(router: Router, routes: impl Into<Routes>, dir: &Path) -> Re
         } else if response.status != StatusCode::OK {
             return Err(Error::Status { path: path.clone(), status: response.status, file: false });
         } else {
+            check_policy(path, &response)?;
             outputs.push((path.clone(), target.join("index.html"), false, response.body, String::new()));
         }
     }
     for path in &routes.files {
         let target = file_path(dir, path).ok_or_else(|| Error::BadPath(path.clone()))?;
         let folder = format!("{path}/");
-        if routes.pages.iter().any(|page| page == path || page.starts_with(&folder)) {
-            return Err(Error::Clash(path.clone()));
+        if let Some(page) = routes.pages.iter().find(|page| *page == path || page.starts_with(&folder)) {
+            return Err(Error::Clash(format!("{path} and {page}")));
         }
         let response = render(&router, path).await?;
         if response.status != StatusCode::OK {
             return Err(Error::Status { path: path.clone(), status: response.status, file: true });
         }
+        check_policy(path, &response)?;
         let content_type = content_type(&response);
         outputs.push((path.clone(), target, true, response.body, content_type));
     }
@@ -277,17 +293,29 @@ pub async fn export(router: Router, routes: impl Into<Routes>, dir: &Path) -> Re
         if response.status != StatusCode::OK {
             return Err(Error::Status { path: (*path).to_owned(), status: response.status, file: true });
         }
+        check_policy(path, &response)?;
         let content_type = content_type(&response);
         outputs.push(((*path).to_owned(), target, true, response.body, content_type));
     }
-    // Two files, or a file and a page's copy, must not write the same path.
-    let mut taken = std::collections::HashSet::new();
-    for (path, original, ..) in &outputs {
+    // Reserve every possible output before deleting the last good export. Dir::open
+    // treats any index.html as a page at its parent URL.
+    let mut taken = HashMap::from([(dir.join(MARKER_FILE), MARKER_FILE)]);
+    for (path, original, file, ..) in &outputs {
+        if *file && original.file_name().is_some_and(|name| name.eq_ignore_ascii_case("index.html")) {
+            return Err(Error::Clash(path.clone()));
+        }
         for suffix in ["", ".br", ".gz"] {
             let mut name = original.as_os_str().to_owned();
             name.push(suffix);
-            if !taken.insert(PathBuf::from(name)) {
-                return Err(Error::Clash(path.clone()));
+            if let Some(other) = taken.insert(PathBuf::from(name), path.as_str()) {
+                return Err(Error::Clash(format!("{other} and {path}")));
+            }
+        }
+    }
+    for (name, path) in &taken {
+        for parent in name.ancestors().skip(1) {
+            if let Some(other) = taken.get(parent) {
+                return Err(Error::Clash(format!("{other} and {path}")));
             }
         }
     }
@@ -325,6 +353,26 @@ pub async fn export(router: Router, routes: impl Into<Routes>, dir: &Path) -> Re
     Ok(report)
 }
 
+fn check_policy(path: &str, response: &crate::Fetched) -> Result<(), Error> {
+    let headers = &response.headers;
+    for name in ["set-cookie", "x-robots-tag"] {
+        if headers.contains_key(name) {
+            return Err(Error::UnsupportedHeader { path: path.to_owned(), name });
+        }
+    }
+    for value in headers.get_all(header::CACHE_CONTROL) {
+        if value.to_str().map_or(true, |value| {
+            value.split(',').any(|directive| {
+                let name = directive.split('=').next().unwrap_or_default().trim();
+                name.eq_ignore_ascii_case("private") || name.eq_ignore_ascii_case("no-store")
+            })
+        }) {
+            return Err(Error::UnsupportedHeader { path: path.to_owned(), name: "cache-control" });
+        }
+    }
+    Ok(())
+}
+
 fn content_type(response: &crate::Fetched) -> String {
     response
         .headers
@@ -348,7 +396,7 @@ fn check_dir(dir: &Path) -> Result<(), Error> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(Error::Io { path: dir.to_path_buf(), error }),
     };
-    if entries.next().is_some() && !dir.join(MARKER_FILE).is_file() {
+    if entries.next().is_some() && read_marker(dir).is_err() {
         return Err(Error::UnsafeDir(dir.to_path_buf()));
     }
     Ok(())

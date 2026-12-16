@@ -325,3 +325,30 @@ async fn validators_cover_the_files_when_the_layer_comes_last() {
         .merge(router);
     assert!(!testing::get(&late, "/robots.txt").await.headers.contains_key("etag"));
 }
+
+#[tokio::test]
+async fn a_failed_scan_is_retried_and_concurrent_requests_share_the_retry() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::SeqCst},
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let pages = Router::new().route(
+        "/",
+        get(move || {
+            let n = counter.fetch_add(1, SeqCst);
+            async move {
+                tokio::task::yield_now().await;
+                if n == 0 { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::OK }
+            }
+        }),
+    );
+    let router = Crawl::new(ORIGIN).pages(&["/"]).install(pages);
+    let sitemap = || testing::get(&router, "/sitemap.xml");
+    assert_eq!(sitemap().await.status, StatusCode::SERVICE_UNAVAILABLE);
+    let (first, second) = tokio::join!(sitemap(), sitemap());
+    assert_eq!(first.status, StatusCode::OK);
+    assert_eq!(second.body, first.body);
+    assert_eq!(calls.load(SeqCst), 2);
+}

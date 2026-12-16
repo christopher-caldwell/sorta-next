@@ -9,8 +9,10 @@ from them.
 
 ## Starting a site
 
-Copy `examples/notes`, rename the package in its `Cargo.toml`, replace its `workspace = true`
-dependencies with the versions below, and delete what you do not need. A site is these files:
+Copy `examples/notes`, rename the package in `Cargo.toml` and replace the
+`workspace = true` dependencies with the versions below. Edit `src/app/page.rs` and
+run the site's tests. Leave pages dynamic until you need
+[static export](#static-pages-and-compression).
 
 ```toml
 # Cargo.toml
@@ -18,15 +20,15 @@ dependencies with the versions below, and delete what you do not need. A site is
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 serde = { version = "1", features = ["derive"] }
-sorta-next = { version = "0.0.4", features = ["export"] }   # export: the `export` subcommand
+sorta-next = { version = "0.0.5", features = ["export"] }   # export: the `export` subcommand
 
 [dev-dependencies]
-sorta-next = { version = "0.0.4", features = ["testing"] }
+sorta-next = { version = "0.0.5", features = ["testing"] }
 insta = "1"
 tempfile = "3"                    # for tests that export
 
 [build-dependencies]
-sorta-next-build = "0.0.4"
+sorta-next-build = "0.0.5"
 ```
 
 Nothing else: `rsx!` reaches its runtime through `sorta-next`, so a site never names
@@ -140,8 +142,8 @@ src/app/admin/middleware.rs layers for every route under /admin (see Guards)
 
 `build.rs` regenerates the router whenever `src/app` changes. Do not declare `page.rs`,
 `layout.rs`, `middleware.rs` or `not_found.rs` as modules yourself, and do not import one from another:
-their generated module names are private. Code that two pages share goes in an ordinary
-module (`src/components.rs`, `src/forms.rs`), which they reach as `crate::...`. That includes
+their generated module names are private. Distinct paths such as `/foo-bar` and `/foo_bar` can coexist.
+Code that two pages share goes in an ordinary module (`src/components.rs`, `src/forms.rs`), which they reach as `crate::...`. That includes
 markup: a component used by two pages, or needed outside `src/app` (by a test, a JSON
 endpoint rendering a fragment), belongs in `src/components`, since nothing outside a
 `page.rs` can reach what is defined in it.
@@ -364,6 +366,9 @@ once. A `String` is text and is escaped; for trusted markup wrap it in
 `Raw::dangerously_create(html)`.
 
 ## Layouts
+
+After a layout runs, the response extensions retain the updated `Meta`, including
+the request path and status, even when the layout adds nothing to the head.
 
 `layout.rs` exports `layout`. It gets the page's `Meta` and the already-rendered inner
 HTML as `&Markup`, and returns anything `Renderable` (or a `Layout`, below). The root
@@ -611,7 +616,7 @@ HTML tags, with these differences from HTML and JSX:
 | `cannot find value `FOO` in module `scripts`` | No `scripts/foo.js`, or the name is spelled differently | The constant is the file's path, upper-cased, with `_` for `/`, `-` and `.`: `scripts/forms/enhance-form.js` is `FORMS_ENHANCE_FORM`. |
 | A test panics: `GET /x answered with a `Page` that no layout wrapped` | A route in `main.rs` returned a `Page` (often `not_found()`) | Move the handler into `src/app/.../page.rs` returning `Response`; see "A page that may not exist". |
 | `cannot find type `AppState` in the crate root` | | Define `pub struct AppState` in `main.rs`. |
-| ``sorta-next-build: the generated routes call `::sorta_next` ...`` | `sorta-next` missing from `[dependencies]`, or renamed | Add `sorta-next = "0.0.4"` under its own name. |
+| ``cannot find `sorta_next` in the list of imported crates`` | `sorta-next` missing from `[dependencies]`, or renamed | Add `sorta-next = "0.0.5"` under its own name. |
 | `` this function takes 1 argument but 0 arguments were supplied `` at `app::router()` | 0.0.1 call | `app::router(&state)`. |
 | ``sorta-next-build: the crate `x` has no .../src/app folder`` | `build.rs` calls `generate()` before `src/app` exists | Create `src/app` with a `page.rs`. |
 | A test panics: ``the page at /x gave no `my_site::Shell`, which its layout requires`` | The page forgot `.with(Shell { ... })` | Add `.with(...)` to that page's `Page`. |
@@ -682,8 +687,9 @@ let router = app::crawl("https://example.com")
 
 `install` adds three routes to the router and nothing else, so the result can be merged into
 a larger router that sets its own fallback afterwards (a `ServeDir`, the 404 page) and every
-page still answers. It can also be mounted at a path:
-`.route("/sitemap.xml", any_service(crawl.install(pages.clone())))`.
+page still answers. Add a custom `get` route such as `/robots.txt` before `install`.
+With `validators()`, HEAD on a stable framework file returns the GET validator and
+uncompressed length with an empty body, even through a nested router.
 
 - **`/robots.txt`**: `User-agent: *`, the `disallow` lines, and `Sitemap: <origin>/sitemap.xml`.
   `text/plain`.
@@ -697,7 +703,8 @@ page still answers. It can also be mounted at a path:
   - `exclude` is for a page that crawlers may index but the sitemap should not list (a
     thank-you page robots.txt blocks). A `.noindex()` page needs no `exclude`: a page reached
     only from an email, such as `/manage`, is left out already.
-  - The first request renders every fixed page once to find out, and remembers the answer.
+  - Concurrent first requests share one scan of the fixed pages outside `exclude`. The
+    router remembers the first successful list.
     While any of them answers a server error the sitemap answers `503` (and tries again on
     the next request), rather than being shorter. A page with a database behind it makes the
     sitemap depend on the database at that first request.
@@ -812,8 +819,11 @@ response: without an export, the page renders per request like any other. With o
 server answers it from files written at build time, compressed once at the best level.
 Removing `.prerender()` makes the page dynamic again; nothing else changes.
 
-**Do not** mark a page that reads anything from the request or the world: state or a
-database, cookies or headers (a guard), the clock, the query string, or a path parameter.
+Keep pages dynamic if they depend on state, a database, cookies, headers, the clock
+or the query string.
+A route like `/news/[slug]` can be static for each concrete URL if the content is fixed
+at build time. Include each URL alongside `app::FIXED_PATHS` in `Routes::new(&paths)`.
+Automatic discovery skips parameters.
 `/` in `examples/notes` lists notes, so it is not marked; `/login` and the GET of `/new` are.
 A page with a `post` handler can be marked: only its GET is exported, and POST still runs
 the handler, which may re-render the form with errors.
@@ -825,7 +835,13 @@ the handler, which may re-render the form with errors.
   it. It prints one line per file, `exported` or `skipped`. A marked page that does not
   answer 200 is an error, and nothing is changed. The directory ends up holding this export
   only: an earlier export's files are deleted, and a directory that is not empty and has no
-  `.sorta-next-export` file (so no export wrote it) is refused.
+  valid `.sorta-next-export` marker is refused. Export and serving verify its first line.
+  Export checks for file and directory conflicts, including compressed copies, before
+  clearing the old export. Reserve the marker name and leave `index.html` to pages.
+- **Response policy.** Files do not carry arbitrary response headers. Export refuses
+  responses with `Set-Cookie`, `X-Robots-Tag`, or `Cache-Control` containing `private` or
+  `no-store`. Keep private routes dynamic. Apply shared headers outside `exported::serve`
+  so they cover files, rendered responses and revalidation.
 - **Serve:** with `SORTA_NEXT_EXPORT_DIR=<dir>`, `router()` wraps the site in
   `sorta_next::exported::serve(site, dir)`, which panics at startup on a bad directory. To
   handle that yourself (log and exit, say) and to learn what is served, open it first:
@@ -857,29 +873,7 @@ the handler, which may re-render the form with errors.
   `sorta_next::compression_level(q)` (0 to 11) only for a site with no CDN in front and
   memory to spare.** tower-http's own default level is brotli quality 4, not 11.
 
-  Why: the encoder's working memory grows with the quality, and it is allocated per
-  concurrent response. Two measurements:
-
-  | | Fastest (0) | Quality 4 |
-  |---|---|---|
-  | A real site, 10 to 17 KB pages: resident memory after 300 requests at 30 at once | about 24 MiB | about 97 MiB |
-
-  And the calendar example (small pages, macOS, a 50-request burst; brotli with tower-http's
-  fixed 22-bit window), which understates the cost of larger pages:
-
-  | Quality | `/` bytes | Peak extra memory, 50 at once |
-  |---|---|---|
-  | 0 (fastest, the default) | 4911 | 9 MB |
-  | 4 | 4097 | 16 MB |
-  | 5 | 3785 | 24 MB |
-  | 6 | 3769 | 38 MB |
-  | 11 | 3417 | 30 MB |
-
-  Quality 4 is about 17% smaller than 0 on those small pages. Qualities 2 and 3 are the
-  worst for memory (the window is fixed at 22 bits), so avoid them. Quality 11 is for files
-  compressed once, as export and the assets do. Behind Cloudflare the origin's quality does
-  not decide what a visitor downloads: it recompresses HTML itself (a page that left the
-  origin as 3,424 bytes of brotli arrived as 4,120). Linux memory was not measured.
+  See [compression measurements](#compression-measurements) for the memory and size tradeoff.
 - **Caching headers** are the site's policy, not the framework's: the framework sets
   `cache-control` only on hashed assets (`immutable`). For pages, add one layer, outermost,
   after `exported::serve`, so it covers a page whether it is rendered or answered from a
@@ -1164,3 +1158,29 @@ hypertext bump changes that list only if one of these items does.
   `src` from that release plus the patch (a hunk that no longer applies is named); then set
   `hypertext = "=<version>"`, rename the patch file with `just rsx-diff <version>`, and run
   `just check`. The fork's version and sorta-next's go up together.
+
+## Compression measurements
+
+The encoder's working memory grows with the quality, and it is allocated per
+concurrent response. Two measurements:
+
+| | Fastest (0) | Quality 4 |
+|---|---|---|
+| A real site, 10 to 17 KB pages: resident memory after 300 requests at 30 at once | about 24 MiB | about 97 MiB |
+
+And the calendar example (small pages, macOS, a 50-request burst; brotli with tower-http's
+fixed 22-bit window), which understates the cost of larger pages:
+
+| Quality | `/` bytes | Peak extra memory, 50 at once |
+|---|---|---|
+| 0 (fastest, the default) | 4911 | 9 MB |
+| 4 | 4097 | 16 MB |
+| 5 | 3785 | 24 MB |
+| 6 | 3769 | 38 MB |
+| 11 | 3417 | 30 MB |
+
+Quality 4 is about 17% smaller than 0 on those small pages. Qualities 2 and 3 are the
+worst for memory (the window is fixed at 22 bits), so avoid them. Quality 11 is for files
+compressed once, as export and the assets do. Behind Cloudflare the origin's quality does
+not decide what a visitor downloads: it recompresses HTML itself (a page that left the
+origin as 3,424 bytes of brotli arrived as 4,120). Linux memory was not measured.

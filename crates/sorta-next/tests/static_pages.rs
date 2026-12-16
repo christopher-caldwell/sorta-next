@@ -199,9 +199,14 @@ async fn directory_not_written_by_an_export_is_refused() {
     fs::write(dir.path().join("precious.txt"), "keep me").unwrap();
     let error = export::export(site(), PATHS, dir.path()).await.unwrap_err();
     assert!(matches!(&error, export::Error::UnsafeDir(refused) if refused == dir.path()));
-    assert!(error.to_string().contains("has no .sorta-next-export file"), "{error}");
+    assert!(error.to_string().contains("has no valid .sorta-next-export file"), "{error}");
     assert_eq!(fs::read_to_string(dir.path().join("precious.txt")).unwrap(), "keep me");
     assert!(!dir.path().join("about").exists());
+
+    fs::write(dir.path().join(".sorta-next-export"), "unrelated file").unwrap();
+    assert!(exported::Dir::open(dir.path()).is_err());
+    assert!(matches!(export::export(site(), PATHS, dir.path()).await, Err(export::Error::UnsafeDir(_))));
+    assert_eq!(fs::read_to_string(dir.path().join("precious.txt")).unwrap(), "keep me");
 
     // An empty directory, or one that does not exist yet, is fine.
     let empty = tempfile::tempdir().unwrap();
@@ -516,6 +521,65 @@ async fn a_file_that_is_not_200_or_clashes_with_a_page_fails_and_changes_nothing
     let twice = export::Routes::new(&[]).file("/robots.txt").file("/robots.txt");
     assert!(matches!(export::export(site_with_files(), twice, dir.path()).await, Err(export::Error::Clash(_))));
     assert!(dir.path().join("docs/intro/index.html").is_file(), "the previous export is as it was");
+}
+
+#[tokio::test]
+async fn reserved_files_and_parent_conflicts_leave_the_previous_export_usable() {
+    let dir = exported_site().await;
+    let before = exported::Dir::open(dir.path()).unwrap().paths();
+    let router = Router::new().fallback(|| async { "extra file" });
+    for paths in [
+        &["/index.html"][..],
+        &["/sub/index.html"],
+        &["/.sorta-next-export"],
+        &["/a", "/a/b"],
+        &["/a/b", "/a"],
+        &["/a", "/a.gz/b"],
+        &["/a.br", "/a"],
+    ] {
+        let routes = paths.iter().fold(export::Routes::default(), |routes, path| routes.file(path));
+        let error = export::export(router.clone(), routes, dir.path()).await.unwrap_err();
+        assert!(matches!(error, export::Error::Clash(_)), "{error}");
+        for path in paths {
+            assert!(error.to_string().contains(path), "{error}");
+        }
+        assert_eq!(exported::Dir::open(dir.path()).unwrap().paths(), before);
+    }
+}
+
+#[tokio::test]
+async fn export_refuses_to_discard_response_policy() {
+    let dir = exported_site().await;
+    let router = Router::new()
+        .route(
+            "/private",
+            get(|| async {
+                Page::new("Private", "")
+                    .header("cache-control", "max-age=0")
+                    .header("cache-control", "Private")
+                    .prerender()
+            }),
+        )
+        .route(
+            "/no-store",
+            get(|| async { Page::new("Uncached", "").header("cache-control", "public, NO-STORE").prerender() }),
+        )
+        .route("/feed", get(|| async { ([("set-cookie", "id=secret")], "feed") }))
+        .route("/robots.txt", get(|| async { (axum::Extension(Prerender), [("x-robots-tag", "noindex")], "robots") }));
+    for (routes, path, name) in [
+        (export::Routes::new(&["/private"]), "/private", "cache-control"),
+        (export::Routes::new(&["/no-store"]), "/no-store", "cache-control"),
+        (export::Routes::default().file("/feed"), "/feed", "set-cookie"),
+        (export::Routes::default(), "/robots.txt", "x-robots-tag"),
+    ] {
+        let error = export::export(router.clone(), routes, dir.path()).await.unwrap_err();
+        assert!(
+            matches!(&error, export::Error::UnsupportedHeader { path: p, name: n } if p == path && *n == name),
+            "{error}"
+        );
+        assert!(!error.to_string().contains("secret"));
+        assert!(dir.path().join("about/index.html").is_file());
+    }
 }
 
 // --- compression ---

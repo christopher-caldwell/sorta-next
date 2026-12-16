@@ -4,7 +4,7 @@
 //! plain axum.
 //!
 //! **The guide is `CONVENTIONS.md`**, at the root of the repository and included in this
-//! crate's package: it is short, and it is the whole API, with the patterns a site uses. These
+//! crate's package: it covers the API and the patterns a site uses. These
 //! docs are the reference for each item.
 //!
 //! A site uses three crates: this one, [`sorta-next-build`](https://docs.rs/sorta-next-build)
@@ -19,7 +19,7 @@
 //!   `.prerender()` pages to files at build time, and serving those files.
 //! - [`fetch()`] and `testing`: requests through the router in-process.
 //!
-//! Status: 0.0.4. Every 0.0.x release may break the API.
+//! The public API is stable from 0.0.4 onward. Cargo requires an explicit upgrade between 0.0.x versions.
 //!
 //! # Features
 //!
@@ -395,10 +395,9 @@ impl Page {
     /// Declares that this page is the same for every request, so `<site> export <dir>` may
     /// render it once at build time and the server may answer it from the file.
     ///
-    /// Only for a page that reads nothing from the request or the world: no state, no
-    /// cookies or headers, no clock, no path parameter (`sorta_next::export` only visits URLs
-    /// without one). Without an export directory, or with this call removed, the page is
-    /// rendered per request as usual. It changes nothing else about the response.
+    /// The response must be fixed for each exported URL, independent of visitor, state,
+    /// clock and query. Supply concrete paths for parameterized pages at export time.
+    /// Files do not retain custom headers. Apply shared policy outside file serving.
     pub fn prerender(mut self) -> Self {
         self.prerender = true;
         self
@@ -475,21 +474,20 @@ where
 }
 
 async fn wrap(layout: fn(&Meta, &Markup) -> Layout, path: String, response: Response) -> Response {
-    let Some(mut meta) = response.extensions().get::<Meta>().cloned() else {
-        return response;
+    let (mut parts, body) = response.into_parts();
+    let Some(meta) = parts.extensions.get_mut::<Meta>() else {
+        return Response::from_parts(parts, body);
     };
     meta.path = path;
-    meta.status = response.status();
-    let (mut parts, body) = response.into_parts();
+    meta.status = parts.status;
     let Ok(bytes) = to_bytes(body, usize::MAX).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let children = Markup::new(String::from_utf8_lossy(&bytes).into_owned());
-    let Layout { html, head } = layout(&meta, &children);
+    let Layout { html, head } = layout(meta, &children);
     if !head.is_empty() {
         // Hand the addition up to the layouts that wrap this one.
         meta.head.append(&head);
-        parts.extensions.insert(meta);
     }
     parts.extensions.insert(__private::InApp);
     parts.headers.remove(header::CONTENT_LENGTH);

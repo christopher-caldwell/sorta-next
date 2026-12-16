@@ -232,20 +232,21 @@ async fn serve(State(shared): State<Arc<Shared>>, request: Request) -> Response 
         _ => None,
     };
     let Some(mut response) = supplied else { return own };
-    if is_head {
-        *response.body_mut() = Body::empty();
+    // A nested axum router can strip the body before the site's validators run.
+    if is_head && let Some(tag) = crate::validate::head_tag(response.body().as_bytes()) {
+        response.extensions_mut().insert(tag);
     }
-    response
+    response.map(Body::from)
 }
 
-fn text(content_type: &'static str, body: String) -> Response {
-    let mut response = Response::new(Body::from(body));
+fn text(content_type: &'static str, body: String) -> Response<String> {
+    let mut response = Response::new(body);
     response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
     response
 }
 
 impl Shared {
-    fn robots(&self) -> Response {
+    fn robots(&self) -> Response<String> {
         let mut body = String::from("User-agent: *\n");
         if self.crawl.disallow.is_empty() {
             body.push_str("Disallow:\n");
@@ -259,10 +260,10 @@ impl Shared {
         response
     }
 
-    async fn sitemap(&self) -> Response {
-        let listed = match self.listed().await {
-            Some(listed) => listed,
-            None => {
+    async fn sitemap(&self) -> Response<String> {
+        let listed = match self.listed.get_or_try_init(|| self.scan_pages()).await {
+            Ok(listed) => listed,
+            Err(()) => {
                 let mut response =
                     text("text/plain; charset=utf-8", "A page could not be checked for the sitemap".into());
                 *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
@@ -283,7 +284,7 @@ impl Shared {
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
         );
         let extras = extra.iter().filter(|path| path.starts_with('/') && seen.insert(path.as_str()));
-        for path in listed.iter().chain(extras.collect::<Vec<_>>()) {
+        for path in listed.iter().chain(extras) {
             let _ = writeln!(xml, "<url><loc>{}</loc></url>", escape(&format!("{}{path}", self.crawl.origin)));
         }
         xml.push_str("</urlset>\n");
@@ -294,12 +295,8 @@ impl Shared {
         response
     }
 
-    /// The fixed pages that answer 200 and may be indexed, in order; `None` if one of them
-    /// answered a server error (not remembered, so the next request looks again).
-    async fn listed(&self) -> Option<&Vec<String>> {
-        if let Some(listed) = self.listed.get() {
-            return Some(listed);
-        }
+    // A server error leaves the cell empty so the next request can retry.
+    async fn scan_pages(&self) -> Result<Vec<String>, ()> {
         let mut listed = Vec::new();
         for path in &self.crawl.pages {
             if self.crawl.exclude.contains(path) {
@@ -308,7 +305,7 @@ impl Shared {
             let Ok(request) = Request::get(path.as_str()).body(Body::empty()) else { continue };
             let page = crate::fetch_request(&self.inner, request).await;
             if page.status.is_server_error() {
-                return None;
+                return Err(());
             }
             let noindex = page.extensions.get::<crate::Meta>().is_some_and(|meta| meta.noindex)
                 || page
@@ -320,10 +317,10 @@ impl Shared {
                 listed.push(path.clone());
             }
         }
-        Some(self.listed.get_or_init(|| async { listed }).await)
+        Ok(listed)
     }
 
-    fn security(&self) -> Option<Response> {
+    fn security(&self) -> Option<Response<String>> {
         let contact = self.crawl.contact.as_ref()?;
         let mut body = format!("Contact: {contact}\nExpires: {}\n", rfc3339(SystemTime::now() + SECURITY_LIFETIME));
         if let Some(policy) = &self.crawl.policy {
