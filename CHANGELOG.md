@@ -3,6 +3,13 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
+## Unreleased
+
+- `exported::Dir::require_paths` checks the packaged export at startup and reports all
+  missing required page and file URLs together.
+- `crawl::Crawl::security_txt` renders the security contact file independently of the
+  other crawler routes. `security_languages` adds an optional `Preferred-Languages` line.
+
 ## 0.0.6 (2026-12-26)
 
 - `sorta_next::testing::check_links` requests the internal links on the pages a test names, and

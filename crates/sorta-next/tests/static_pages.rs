@@ -439,6 +439,29 @@ fn routes() -> export::Routes {
 }
 
 #[tokio::test]
+async fn required_paths_check_the_packaged_originals_before_serving() {
+    let dir = tempfile::tempdir().unwrap();
+    export::export(site_with_files(), routes(), dir.path()).await.unwrap();
+    let required = ["/", "/about", "/robots.txt", "/sitemap.xml"];
+    fs::remove_file(dir.path().join("about/index.html.br")).unwrap();
+    let complete = exported::Dir::open(dir.path()).unwrap();
+    complete.require_paths(required).unwrap();
+    assert_eq!(testing::get(&complete.serve(site()), "/dynamic").await.status, StatusCode::OK);
+
+    // Losing the original during packaging leaves a gzip copy and a valid export marker.
+    assert!(dir.path().join("about/index.html.gz").is_file());
+    fs::remove_file(dir.path().join("about/index.html")).unwrap();
+    fs::remove_file(dir.path().join("sitemap.xml")).unwrap();
+    let packaged = exported::Dir::open(dir.path()).unwrap();
+    let error = packaged.require_paths(required).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(
+        error.to_string(),
+        format!("{}: export is missing required URLs: /about, /sitemap.xml", dir.path().display())
+    );
+}
+
+#[tokio::test]
 async fn files_are_written_with_compressed_copies_where_smaller_and_listed_in_the_marker() {
     let dir = tempfile::tempdir().unwrap();
     let report = export::export(site_with_files(), routes(), dir.path()).await.unwrap();

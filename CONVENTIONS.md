@@ -721,7 +721,20 @@ uncompressed length with an empty body, even through a nested router.
     handling: split a sitemap yourself past 50,000 URLs.
 - **`/.well-known/security.txt`** (RFC 9116): only when `security` is called. `Contact`,
   `Expires` (335 days after the request, to the second, no milliseconds), `Policy` if given,
-  and `Canonical`.
+  optional `Preferred-Languages` from `.security_languages("en, es")`, and `Canonical`.
+  If the site already serves its own sitemap and robots.txt, use just the renderer in a
+  `get` handler. Call it per request so the expiry stays fresh. Without a contact it returns
+  `None`.
+
+  ```rust
+  async fn security_txt() -> impl axum::response::IntoResponse {
+      sorta_next::crawl::Crawl::new("https://example.com")
+          .security("security@example.com")
+          .security_languages("en")
+          .security_txt()
+          .expect("security contact configured")
+  }
+  ```
 - **Your own route wins.** A request for one of the three paths goes to the router first, and
   the framework answers only a `404`. A site that keeps a hand-written `robots.txt` (a group
   per crawler), a `get` route, or a file in a `ServeDir` fallback keeps it, and the framework
@@ -847,7 +860,12 @@ the handler, which may re-render the form with errors.
   handle that yourself (log and exit, say) and to learn what is served, open it first:
   `Dir::open(dir)?` returns an `io::Result`, and the `Dir` has `path()`, `paths()`, `len()`
   and `is_empty()` for a startup line (`serving 14 exported files from /srv/export`), then
-  `dir.serve(site)`. It scans `<dir>` once at startup. A GET or HEAD for an exported
+  `dir.serve(site)`. It scans `<dir>` once at startup.
+  To reject an incomplete package before listening, call
+  `dir.require_paths(["/", "/about", "/sitemap.xml"])?` after opening it. Pass the exact
+  paths the site promises to export, leaving out dynamic routes. The check lists all missing
+  originals together, uses the existing index and accepts missing compression variants.
+  A GET or HEAD for an exported
   path (query string ignored) gets the file: brotli, gzip or plain HTML by `Accept-Encoding`,
   with `content-length`, `vary`, `etag` (per encoding), `last-modified`, and `304` for a
   matching `If-None-Match`, or, without one, an `If-Modified-Since` no older than the file.

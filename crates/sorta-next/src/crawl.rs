@@ -77,6 +77,7 @@ pub struct Crawl {
     exclude: Vec<String>,
     contact: Option<String>,
     policy: Option<String>,
+    languages: Option<String>,
     extra: Option<Extra>,
 }
 
@@ -107,6 +108,7 @@ impl Crawl {
             exclude: Vec::new(),
             contact: None,
             policy: None,
+            languages: None,
             extra: None,
         }
     }
@@ -149,6 +151,34 @@ impl Crawl {
         assert!(!url.contains(['\n', '\r']), "Crawl::security_policy: {url:?} is not a URL");
         self.policy = Some(url.to_owned());
         self
+    }
+
+    /// The `Preferred-Languages` line for security reports, for example `"en, es"`.
+    #[track_caller]
+    pub fn security_languages(mut self, languages: &str) -> Self {
+        assert!(
+            !languages.trim().is_empty() && !languages.contains(['\n', '\r']),
+            "Crawl::security_languages: {languages:?} is not a language list"
+        );
+        self.languages = Some(languages.to_owned());
+        self
+    }
+
+    /// Renders just `/.well-known/security.txt`, or `None` without a [contact](Self::security).
+    /// Call inside the GET handler so the expiry is relative to the request. This lets a site
+    /// serve the file without [installing](Self::install) robots.txt and the sitemap.
+    pub fn security_txt(&self) -> Option<Response<String>> {
+        let contact = self.contact.as_ref()?;
+        let mut body = format!("Contact: {contact}\nExpires: {}\n", rfc3339(SystemTime::now() + SECURITY_LIFETIME));
+        if let Some(policy) = &self.policy {
+            let _ = writeln!(body, "Policy: {policy}");
+        }
+        if let Some(languages) = &self.languages {
+            let _ = writeln!(body, "Preferred-Languages: {languages}");
+        }
+        let _ = writeln!(body, "Canonical: {}{SECURITY}", self.origin);
+        // Not marked `Prerender`: the date is of this request, and a file would go stale.
+        Some(text("text/plain; charset=utf-8", body))
     }
 
     /// Paths added to the sitemap after the pages, asked for at every request: listings read
@@ -228,7 +258,7 @@ async fn serve(State(shared): State<Arc<Shared>>, request: Request) -> Response 
     let supplied = match path.as_str() {
         ROBOTS => Some(shared.robots()),
         SITEMAP => Some(shared.sitemap().await),
-        SECURITY => shared.security(),
+        SECURITY => shared.crawl.security_txt(),
         _ => None,
     };
     let Some(mut response) = supplied else { return own };
@@ -318,17 +348,6 @@ impl Shared {
             }
         }
         Ok(listed)
-    }
-
-    fn security(&self) -> Option<Response<String>> {
-        let contact = self.crawl.contact.as_ref()?;
-        let mut body = format!("Contact: {contact}\nExpires: {}\n", rfc3339(SystemTime::now() + SECURITY_LIFETIME));
-        if let Some(policy) = &self.crawl.policy {
-            let _ = writeln!(body, "Policy: {policy}");
-        }
-        let _ = writeln!(body, "Canonical: {}{SECURITY}", self.crawl.origin);
-        // Not marked `Prerender`: the date is of this request, and a file would go stale.
-        Some(text("text/plain; charset=utf-8", body))
     }
 }
 

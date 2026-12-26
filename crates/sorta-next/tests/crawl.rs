@@ -115,6 +115,36 @@ async fn security_txt_exists_only_when_asked_for_and_expires_in_the_future() {
 }
 
 #[tokio::test]
+async fn standalone_security_txt_works_without_installing_other_routes() {
+    assert!(crawl().security_languages("en").security_txt().is_none());
+    let router = Router::new().route(
+        "/.well-known/security.txt",
+        get(|| async {
+            Crawl::new("https://example.com/")
+                .security("mailto:security@example.com")
+                .security_languages("en, es")
+                .security_txt()
+                .unwrap()
+        }),
+    );
+    let txt = testing::get(&router, "/.well-known/security.txt").await;
+    assert_eq!(txt.status, StatusCode::OK);
+    assert_eq!(txt.headers["content-type"], "text/plain; charset=utf-8");
+    assert!(txt.extensions.get::<Prerender>().is_none());
+    let text = txt.text();
+    assert!(text.starts_with("Contact: mailto:security@example.com\nExpires: "));
+    assert!(
+        text.ends_with("Z\nPreferred-Languages: en, es\nCanonical: https://example.com/.well-known/security.txt\n")
+    );
+}
+
+#[test]
+#[should_panic(expected = "not a language list")]
+fn security_languages_cannot_insert_another_field() {
+    let _ = crawl().security_languages("en\r\nContact: someone@example.com");
+}
+
+#[tokio::test]
 async fn a_route_of_the_sites_own_wins() {
     async fn own_robots() -> &'static str {
         "User-agent: *\nDisallow: /everything\n"

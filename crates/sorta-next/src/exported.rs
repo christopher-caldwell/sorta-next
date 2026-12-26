@@ -256,6 +256,32 @@ impl Dir {
         paths
     }
 
+    /// Checks the index built by [`open`](Self::open) before serving. Lists every missing
+    /// page or extra file in one error. Pass exact URL paths, omitting dynamic routes.
+    /// This does not read the files again or require compressed copies.
+    ///
+    /// ```no_run
+    /// # fn main() -> std::io::Result<()> {
+    /// let dir = sorta_next::exported::Dir::open("public")?;
+    /// dir.require_paths(["/", "/about", "/robots.txt"])?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn require_paths(&self, paths: impl IntoIterator<Item = impl AsRef<str>>) -> io::Result<()> {
+        let missing: Vec<_> = paths
+            .into_iter()
+            .filter(|path| !self.entries.contains_key(path.as_ref()))
+            .map(|path| path.as_ref().to_owned())
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{}: export is missing required URLs: {}", self.path.display(), missing.join(", ")),
+        ))
+    }
+
     /// How many URL paths it answers.
     pub fn len(&self) -> usize {
         self.entries.len()
