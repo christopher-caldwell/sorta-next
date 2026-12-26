@@ -3,7 +3,7 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
-## Unreleased
+## 0.0.7 (2026-12-26)
 
 - `export::Routes::require_paths` checks the plan before clearing the previous export.
   `exported::Dir::require_paths` checks the packaged export at startup. Both report

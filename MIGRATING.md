@@ -377,3 +377,15 @@ To count failed reads of indexed files, check the response extensions for
 `sorta_next::exported::ExportReadFailed` before counting rendered pages. The
 router still supplies the fallback. To check links through a local fixture router,
 enable `testing` in dev-dependencies and use `sorta_next::testing::check_links`.
+
+## Upgrading from 0.0.6 to 0.0.7
+
+Set both `sorta-next` and `sorta-next-build` to `0.0.7`, then run
+`cargo update -p sorta-next -p sorta-next-build`. Commit the lockfile and rebuild
+the site, including its export. Existing routes need no changes.
+
+To require specific exports, use the same URL list for `Routes::require_paths` at
+build time and `Dir::require_paths` at startup. Leave dynamic routes out of the list.
+For an offline test of the assembled router, use `testing::check_exports`.
+Only the optional `testing::check_script_imports` check needs Node.js.
+See CONVENTIONS.md for these checks and the standalone `Crawl::security_txt` response.
