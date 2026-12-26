@@ -3,6 +3,11 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
+## Unreleased
+
+- `sorta_next::exported::ExportReadFailed` is a response extension on the router's answer when
+  an exported file could not be read. The fallback itself is unchanged.
+
 ## 0.0.5 (2026-12-15)
 
 - Export checks reserved paths, compressed copies and file versus directory conflicts before

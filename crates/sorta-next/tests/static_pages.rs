@@ -728,3 +728,40 @@ async fn exported_pages_keep_their_strong_tags_and_rendered_pages_get_weak_ones(
     let (status, ..) = raw(&router, request(Method::GET, "/dynamic", &[("if-none-match", &tag(&rendered))])).await;
     assert_eq!(status, StatusCode::NOT_MODIFIED);
 }
+
+// --- ExportReadFailed ---
+
+#[tokio::test]
+async fn an_unreadable_indexed_file_marks_the_unchanged_fallback() {
+    let dir = exported_site().await;
+    let router = exported::Dir::open(dir.path()).unwrap().serve(site());
+    for suffix in ["", ".br", ".gz"] {
+        fs::remove_file(dir.path().join(format!("about/index.html{suffix}"))).unwrap();
+    }
+    for method in [Method::GET, Method::HEAD] {
+        let fetch = || request(method.clone(), "/about", &[("accept-encoding", "br")]);
+        let response = router.clone().oneshot(fetch()).await.unwrap();
+        assert!(response.extensions().get::<exported::ExportReadFailed>().is_some(), "{method}");
+        assert!(response.extensions().get::<exported::Exported>().is_none(), "{method}");
+        assert_eq!(raw(&router, fetch()).await, raw(&site(), fetch()).await, "{method}");
+    }
+}
+
+#[tokio::test]
+async fn answers_that_read_no_file_or_read_it_are_not_marked() {
+    let dir = exported_site().await;
+    let router = exported::serve(site(), dir.path());
+    let etag = testing::get(&router, "/about").await.headers[header::ETAG].to_str().unwrap().to_owned();
+    for (method, path, headers, status) in [
+        (Method::GET, "/about", vec![], StatusCode::OK),
+        (Method::HEAD, "/about", vec![], StatusCode::OK),
+        (Method::GET, "/about", vec![("if-none-match", etag.as_str())], StatusCode::NOT_MODIFIED),
+        (Method::GET, "/dynamic", vec![], StatusCode::OK),
+        (Method::GET, "/no-such-page", vec![], StatusCode::NOT_FOUND),
+        (Method::POST, "/contact", vec![], StatusCode::OK),
+    ] {
+        let response = router.clone().oneshot(request(method.clone(), path, &headers)).await.unwrap();
+        assert_eq!(response.status(), status, "{method} {path}");
+        assert!(response.extensions().get::<exported::ExportReadFailed>().is_none(), "{method} {path}");
+    }
+}

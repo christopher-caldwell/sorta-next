@@ -855,6 +855,12 @@ the handler, which may re-render the form with errors.
   Leave `SORTA_NEXT_EXPORT_DIR` unset in development and tests, so every page renders. Set to a
   directory that does not exist, or that no export wrote, the server refuses to start,
   naming it: a configured export is never silently ignored.
+- **A file that cannot be read** (removed or unreadable since startup) falls back to the
+  router, and the answer is unchanged. It carries the response extension
+  `sorta_next::exported::ExportReadFailed`, for a site's own middleware outside `exported::serve`
+  to count; the fallback still has its own `Meta`, so check this one first. Dynamic paths,
+  other methods, export's own requests and a `304` (which opens no file) never carry it, so it
+  does not show that every file is present.
 - **An export freezes what the page and its layouts read.** The exported file holds
   everything the page *and every layout above it* computed at export time: the year in a
   footer, an environment variable, a setting from a `static`. Re-export on every deploy

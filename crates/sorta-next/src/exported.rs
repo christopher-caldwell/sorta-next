@@ -69,6 +69,12 @@ const HTML: &str = "text/html; charset=utf-8";
 #[derive(Clone, Copy, Debug)]
 pub struct Exported;
 
+/// The response extension on the router's answer to a GET or HEAD whose path is in the index
+/// but whose file could not be read (removed or unreadable since [`Dir::open`]). The answer
+/// itself is unchanged. Such a response never carries [`Exported`].
+#[derive(Clone, Copy, Debug)]
+pub struct ExportReadFailed;
+
 /// A request extension that sends the request to the router even when its path is exported.
 /// `sorta_next::export` sets it, so exporting never reads the previous export.
 #[derive(Clone, Copy, Debug)]
@@ -299,7 +305,9 @@ async fn answer(State(dir): State<Dir>, request: Request, next: Next) -> Respons
     } else {
         // Read even for HEAD, so a file removed since startup falls back to rendering.
         let Ok(bytes) = tokio::fs::read(&file.path).await else {
-            return next.run(request).await;
+            let mut response = next.run(request).await;
+            response.extensions_mut().insert(ExportReadFailed);
+            return response;
         };
         let length = bytes.len();
         let body = if request.method() == Method::HEAD { Body::empty() } else { Body::from(bytes) };
@@ -345,6 +353,23 @@ mod tests {
         for bad in ["", "a", "//", "/a/", "/a//b", "/..", "/a/../b", "/./a", "/a\\b", "/a\0"] {
             assert_eq!(key(bad), None, "{bad:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_bypassing_request_reads_no_file_so_reports_no_failure() {
+        use tower::ServiceExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(MARKER_FILE), MARKER_TEXT).unwrap();
+        fs::write(dir.path().join("index.html"), "file").unwrap();
+        let router =
+            Dir::open(dir.path()).unwrap().serve(Router::new().route("/", axum::routing::get(|| async { "rendered" })));
+        fs::remove_file(dir.path().join("index.html")).unwrap();
+
+        let mut request = Request::new(Body::empty());
+        request.extensions_mut().insert(Bypass);
+        let response = router.oneshot(request).await.unwrap();
+        assert!(response.extensions().get::<ExportReadFailed>().is_none());
     }
 
     #[test]
