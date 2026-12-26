@@ -5,7 +5,7 @@
 //! minifies the CSS) does not change every page's snapshot.
 
 use axum::http::{StatusCode, header};
-use sorta_next::testing::{get, internal_links, pretty};
+use sorta_next::testing::{check_links, get, internal_links, pretty};
 
 /// Every HTML page, with its snapshot name and expected status.
 const PAGES: [(&str, &str, StatusCode); 5] = [
@@ -110,21 +110,11 @@ async fn trailing_slash_is_not_found() {
 /// Every internal URL on every HTML page resolves through the router.
 #[tokio::test]
 async fn internal_links_resolve() {
-    let router = crate::router();
-    let mut broken = Vec::new();
-    let mut checked = 0;
-    for (path, _, _) in PAGES {
-        let page = get(&router, path).await;
-        for link in internal_links(&page.text()) {
-            checked += 1;
-            let status = get(&router, &link).await.status;
-            if status.as_u16() >= 400 {
-                broken.push(format!("{path} -> {link}: {status}"));
-            }
-        }
-    }
-    assert!(checked > 20, "only {checked} links found; is internal_links working?");
-    assert!(broken.is_empty(), "broken links:\n{}", broken.join("\n"));
+    // PAGES also lists the 404 page, which is not a page that must answer 200.
+    let pages: Vec<&str> = PAGES.iter().map(|(path, _, _)| *path).filter(|path| *path != "/no-such-page").collect();
+    let report = check_links(&crate::router(), &pages, &[]).await;
+    assert!(report.checked > 5, "only {} links found; is internal_links working?", report.checked);
+    assert!(report.is_ok(), "{report}");
 }
 
 /// The four content pages are `.prerender()`: exported, then answered from the files.

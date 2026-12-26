@@ -1035,12 +1035,28 @@ async fn privacy() {
 | `send(&router, request)` | Any `axum::http::Request<axum::body::Body>`: a cookie, a header, JSON. `Request::get("/admin").header("cookie", "admin=1").body(Body::empty()).unwrap()` |
 | `pretty(html)` | The HTML with one tag per line, for readable snapshot diffs. Changes nothing else. |
 | `internal_links(html)` | Every `href`, `src` and `srcset` URL starting with `/`, deduplicated, in order. |
+| `check_links(&router, pages, exceptions)` | Requests every `internal_links` URL on the listed pages. See below. |
 
 `get`, `post_form` and `send` panic when the answer is a `Page` that did not come through
 `app::router(&state)` (a `Page` from a route in `main.rs`, which a browser would get without its
 layout), naming the method and path. Pages from a site with no `layout.rs` at all are fine:
 the check is that the page went through the generated router, not that a layout exists.
 
+- **Links.** `check_links` returns a `LinkReport`; assert it with the report as the message:
+
+  ```rust
+  let report = check_links(&crate::router(), &["/", "/privacy"], &["/terms-of-use"]).await;
+  assert!(report.is_ok(), "{report}");
+  assert!(report.checked > 5);
+  ```
+
+  Each listed page must answer 2xx, and so must each link on it, directly or through at most
+  5 redirects. Fragments are dropped, and linked pages are not crawled. A failure names the
+  target and the pages that link to it. The third argument lists targets known to be broken;
+  one that now resolves or is no longer linked fails the test, so delete it. Relative links,
+  fragments and other hosts are not checked, a redirect to an absolute URL (even the site's
+  own origin) is accepted unrequested, and a relative `Location` fails. Every link is
+  requested: use a router whose GETs write nothing and call no live service.
 - Snapshots are in `src/snapshots/`. After an intended change, accept the new ones with
   `INSTA_UPDATE=always cargo test` (or `cargo insta accept`, if installed), then read the diff.
 - The component macro's and `rsx!`'s compile errors are tested with `trybuild` in

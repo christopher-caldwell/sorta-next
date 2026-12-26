@@ -8,7 +8,13 @@
 //! insta::assert_snapshot!(sorta_next::testing::pretty(&page.text()));
 //! ```
 
-use axum::{Router, body::Body, http::Request};
+use std::{collections::BTreeMap, fmt};
+
+use axum::{
+    Router,
+    body::Body,
+    http::{Request, Uri, header},
+};
 
 use crate::Fetched;
 
@@ -62,6 +68,148 @@ pub async fn send(router: &Router, request: Request<Body>) -> Fetched {
         );
     }
     response
+}
+
+/// How many redirects [`check_links`] follows from one link.
+const MAX_REDIRECTS: usize = 5;
+
+/// What [`check_links`] found. Printing it lists every failure, one per line.
+#[derive(Debug)]
+pub struct LinkReport {
+    /// How many distinct targets the pages link to. Assert a minimum, so that a fixture that
+    /// stops rendering its links does not pass with nothing checked.
+    pub checked: usize,
+    /// Targets (and listed pages) that did not resolve and are not exceptions.
+    pub broken: Vec<BrokenLink>,
+    /// Exceptions that now resolve, or that no listed page links to: delete them.
+    pub obsolete: Vec<String>,
+}
+
+/// One failure in a [`LinkReport`].
+#[derive(Debug)]
+pub struct BrokenLink {
+    /// The linked URL as the page wrote it, without its fragment.
+    pub target: String,
+    /// The listed pages that link to it. Empty when the target is itself a listed page that
+    /// did not answer 2xx.
+    pub sources: Vec<String>,
+    /// Why it failed, such as `404 Not Found` or `redirect loop: /a -> /b -> /a`.
+    pub problem: String,
+}
+
+impl LinkReport {
+    /// Nothing broken and no obsolete exception.
+    pub fn is_ok(&self) -> bool {
+        self.broken.is_empty() && self.obsolete.is_empty()
+    }
+}
+
+impl fmt::Display for LinkReport {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for BrokenLink { target, sources, problem } in &self.broken {
+            match sources.is_empty() {
+                true => writeln!(out, "listed page {target}: {problem}")?,
+                false => writeln!(out, "{target}: {problem} (linked from {})", sources.join(", "))?,
+            }
+        }
+        for target in &self.obsolete {
+            writeln!(out, "obsolete exception {target}: it resolves or is no longer linked")?;
+        }
+        Ok(())
+    }
+}
+
+/// Checks the internal links on `pages` against `router`, in-process.
+///
+/// Each of `pages` must answer 2xx. Every [`internal_links`] URL on them is requested once with
+/// GET, without its fragment, and must answer 2xx, directly or through at most 5 redirects.
+/// Links on the linked pages are not followed: list every page to read. `exceptions` are
+/// targets, written as in [`BrokenLink::target`], that are known to be broken.
+///
+/// ```ignore
+/// let report = check_links(&crate::router(), &["/", "/privacy"], &["/terms-of-use"]).await;
+/// assert!(report.is_ok(), "{report}");
+/// ```
+///
+/// Only what [`internal_links`] finds is checked: not relative links, fragments or other
+/// hosts. A redirect to another host (an absolute or `//` URL, even the site's own origin)
+/// counts as resolved and is not requested; a relative `Location` fails. Every link is
+/// requested, so give it a router whose GETs write nothing and call no live service.
+pub async fn check_links(router: &Router, pages: &[&str], exceptions: &[&str]) -> LinkReport {
+    let mut broken = Vec::new();
+    let mut targets: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for &page in pages {
+        let answer = get(router, page).await;
+        if !answer.status.is_success() {
+            broken.push(BrokenLink {
+                target: page.to_owned(),
+                sources: Vec::new(),
+                problem: answer.status.to_string(),
+            });
+            continue;
+        }
+        for link in internal_links(&answer.text()) {
+            let target = link.split('#').next().unwrap_or_default().to_owned();
+            let sources = targets.entry(target).or_default();
+            if sources.last().is_none_or(|last| last != page) {
+                sources.push(page.to_owned());
+            }
+        }
+    }
+    let checked = targets.len();
+    let mut failing = Vec::new();
+    for (target, sources) in targets {
+        let Some(problem) = link_problem(router, &target).await else { continue };
+        if exceptions.contains(&target.as_str()) {
+            failing.push(target);
+        } else {
+            broken.push(BrokenLink { target, sources, problem });
+        }
+    }
+    let obsolete = exceptions
+        .iter()
+        .filter(|exception| !failing.iter().any(|target| target == *exception))
+        .map(|exception| (*exception).to_owned())
+        .collect();
+    LinkReport { checked, broken, obsolete }
+}
+
+/// Why `target` does not resolve, or `None` if it does.
+async fn link_problem(router: &Router, target: &str) -> Option<String> {
+    let mut visited = vec![target.to_owned()];
+    loop {
+        let path = visited.last().expect("starts with the target");
+        if path.parse::<Uri>().is_err() {
+            return Some(format!("not a valid URL: {path:?}"));
+        }
+        let answer = get(router, path).await;
+        let status = answer.status;
+        if status.is_success() {
+            return None;
+        }
+        let location = answer.headers.get(header::LOCATION).and_then(|value| value.to_str().ok());
+        let Some(location) = location.filter(|_| status.is_redirection()) else {
+            return Some(match visited.len() {
+                1 => status.to_string(),
+                _ => format!("{status} after {}", visited.join(" -> ")),
+            });
+        };
+        if location.starts_with("//") || location.contains("://") {
+            return None;
+        }
+        if !location.starts_with('/') {
+            return Some(format!("{path} redirects to a relative URL, {location:?}"));
+        }
+        let next = location.split('#').next().unwrap_or_default().to_owned();
+        let looped = visited.contains(&next);
+        visited.push(next);
+        if looped {
+            return Some(format!("redirect loop: {}", visited.join(" -> ")));
+        }
+        if visited.len() > MAX_REDIRECTS + 1 {
+            return Some(format!("more than {MAX_REDIRECTS} redirects: {}", visited.join(" -> ")));
+        }
+    }
 }
 
 fn form_encode(text: &str) -> String {
