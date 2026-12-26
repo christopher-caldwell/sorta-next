@@ -747,6 +747,7 @@ dependencies = [
  "futures-util",
  "httpdate",
  "hypertext",
+ "serde_json",
  "sorta-next",
  "sorta-next-macros",
  "sorta-next-rsx",

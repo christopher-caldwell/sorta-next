@@ -439,6 +439,64 @@ fn routes() -> export::Routes {
 }
 
 #[tokio::test]
+async fn incomplete_plan_leaves_the_previous_export_intact() {
+    let dir = exported_site().await;
+    let before = fs::read(dir.path().join("about/index.html")).unwrap();
+    let routes = export::Routes::new(&["/", "/dynamic"]).require_paths(["/", "/dynamic", "/about", "/sitemap.xml"]);
+    let error = export::export(site(), routes, dir.path()).await.unwrap_err();
+    assert!(matches!(error, export::Error::Incomplete(paths) if paths == ["/dynamic", "/about", "/sitemap.xml"]));
+    assert_eq!(fs::read(dir.path().join("about/index.html")).unwrap(), before);
+    exported::Dir::open(dir.path()).unwrap().require_paths(["/about"]).unwrap();
+}
+
+#[tokio::test]
+async fn required_pages_cannot_be_empty_but_extra_files_can() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = Router::new()
+        .route("/empty", get(|| async { (axum::Extension(Prerender), "") }))
+        .route("/empty.txt", get(|| async { "" }));
+    let routes = export::Routes::new(&["/empty"]).file("/empty.txt").require_paths(["/empty.txt"]);
+    let strict = routes.clone().require_paths(["/empty"]);
+    let error = export::export(router.clone(), strict, dir.path()).await.unwrap_err();
+    assert!(matches!(error, export::Error::Incomplete(paths) if paths == ["/empty"]));
+    export::export(router, routes, dir.path()).await.unwrap();
+    let packaged = exported::Dir::open(dir.path()).unwrap();
+    packaged.require_paths(["/empty.txt"]).unwrap();
+    let error = packaged.require_paths(["/empty", "/missing"]).unwrap_err().to_string();
+    assert!(error.contains("/missing") && error.contains("empty required pages: /empty"), "{error}");
+}
+
+#[tokio::test]
+async fn export_check_compares_the_served_encodings_and_optional_render() {
+    let dir = exported_site().await;
+    let file = |name: &str| dir.path().join(name);
+    fs::remove_file(file("docs/intro/index.html.br")).unwrap();
+    let served = exported::serve(site(), dir.path());
+    let paths = ["/about", "/contact", "/docs/intro"];
+    testing::check_exports(&served, &paths, Some(&site())).await.unwrap();
+    let error = testing::check_exports(&served, &["/about"], Some(&served)).await.unwrap_err();
+    assert!(error.contains("comparison router"), "{error}");
+    fs::copy(file("about/index.html.br"), file("contact/index.html.br")).unwrap();
+    fs::write(file("about/index.html.gz"), "damaged").unwrap();
+    fs::write(file("docs/intro/index.html"), "stale").unwrap();
+    let error = testing::check_exports(&served, &paths, Some(&site())).await.unwrap_err();
+    for expected in ["/contact: br: decoded body differs", "/about: gzip:", "/docs/intro: rendered body"] {
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn export_check_rejects_a_fallback_and_a_shadowing_route_even_on_200() {
+    let dir = exported_site().await;
+    let pages = exported::serve(site(), dir.path());
+    let served = Router::new().route("/contact", get(|| async { "other file" })).fallback_service(pages);
+    fs::remove_file(dir.path().join("about/index.html")).unwrap();
+    let error = testing::check_exports(&served, &["/about", "/contact"], None).await.unwrap_err();
+    assert!(error.contains("/about: identity: export read failed"), "{error}");
+    assert!(error.contains("/contact: identity:") && error.contains("without export marker"), "{error}");
+}
+
+#[tokio::test]
 async fn required_paths_check_the_packaged_originals_before_serving() {
     let dir = tempfile::tempdir().unwrap();
     export::export(site_with_files(), routes(), dir.path()).await.unwrap();

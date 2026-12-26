@@ -5,8 +5,13 @@ All crates in this repository (<https://github.com/christopher-caldwell/sorta-ne
 
 ## Unreleased
 
-- `exported::Dir::require_paths` checks the packaged export at startup and reports all
-  missing required page and file URLs together.
+- `export::Routes::require_paths` checks the plan before clearing the previous export.
+  `exported::Dir::require_paths` checks the packaged export at startup. Both report
+  missing required URLs and zero-byte pages together.
+- `testing::check_exports` checks that required URLs serve exported responses, compares
+  compressed copies and optionally compares a separate rendering router.
+- `testing::check_script_imports` uses Node.js only when called to check local static
+  imports and re-exports against embedded scripts without executing them.
 - `crawl::Crawl::security_txt` renders the security contact file independently of the
   other crawler routes. `security_languages` adds an optional `Preferred-Languages` line.
 

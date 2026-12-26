@@ -18,6 +18,13 @@ use axum::{
 
 use crate::Fetched;
 
+#[cfg(feature = "export")]
+mod exports;
+#[cfg(feature = "export")]
+pub use exports::check_exports;
+mod scripts;
+pub use scripts::check_script_imports;
+
 /// Sends a GET through the router in-process, as [`sorta_next::fetch`](crate::fetch) does, and
 /// panics on a page that escaped the layouts (see [`send`]). No port, no server.
 ///

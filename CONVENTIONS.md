@@ -851,6 +851,11 @@ the handler, which may re-render the form with errors.
   valid `.sorta-next-export` marker is refused. Export and serving verify its first line.
   Export checks for file and directory conflicts, including compressed copies, before
   clearing the old export. Reserve the marker name and leave `index.html` to pages.
+  To protect a known set of pages and files, pass
+  `Routes::new(app::FIXED_PATHS).require_paths(["/", "/about", "/sitemap.xml"])` to
+  `export`. It checks the planned output before clearing the directory. Missing URLs,
+  skipped required routes and zero-byte required pages fail together. This does not add
+  routes. A write failure after the check can still leave an incomplete directory.
 - **Response policy.** Files do not carry arbitrary response headers. Export refuses
   responses with `Set-Cookie`, `X-Robots-Tag`, or `Cache-Control` containing `private` or
   `no-store`. Keep private routes dynamic. Apply shared headers outside `exported::serve`
@@ -863,8 +868,9 @@ the handler, which may re-render the form with errors.
   `dir.serve(site)`. It scans `<dir>` once at startup.
   To reject an incomplete package before listening, call
   `dir.require_paths(["/", "/about", "/sitemap.xml"])?` after opening it. Pass the exact
-  paths the site promises to export, leaving out dynamic routes. The check lists all missing
-  originals together, uses the existing index and accepts missing compression variants.
+  paths the site promises to export, leaving out dynamic routes. The check lists missing
+  originals and zero-byte pages together, using the existing index. Empty extra files and
+  absent compression variants are allowed.
   A GET or HEAD for an exported
   path (query string ignored) gets the file: brotli, gzip or plain HTML by `Accept-Encoding`,
   with `content-length`, `vary`, `etag` (per encoding), `last-modified`, and `304` for a
@@ -1054,12 +1060,25 @@ async fn privacy() {
 | `pretty(html)` | The HTML with one tag per line, for readable snapshot diffs. Changes nothing else. |
 | `internal_links(html)` | Every `href`, `src` and `srcset` URL starting with `/`, deduplicated, in order. |
 | `check_links(&router, pages, exceptions)` | Requests every `internal_links` URL on the listed pages. See below. |
+| `check_exports(&served, paths, Some(&rendered)).await.unwrap()` | Checks exported responses through the assembled router. Also requires the `export` feature. |
+| `check_script_imports(scripts::ASSETS).unwrap()` | Parses the embedded ES modules with Node.js and checks local static imports and re-exports. |
 
 `get`, `post_form` and `send` panic when the answer is a `Page` that did not come through
 `app::router(&state)` (a `Page` from a route in `main.rs`, which a browser would get without its
 layout), naming the method and path. Pages from a site with no `layout.rs` at all are fine:
 the check is that the page went through the generated router, not that a layout exists.
 
+- **Exports.** Use the same required paths as the build. Each GET must return 200 with
+  the `Exported` marker. The check rejects empty HTML, a rendering fallback, a static
+  route hiding the export, or a Brotli or gzip response that decodes to different bytes.
+  The server may return the original when an encoding is unavailable. Pass a second router
+  without file serving to compare repeatable bodies and content types, or `None` to omit
+  that comparison. Use offline fixtures since fallback handlers can run.
+- **Scripts.** Only tests that call `check_script_imports` need `node` on PATH with
+  `--experimental-vm-modules` (tested on Node 22). No npm install. It resolves `./`, `../`
+  and root-relative imports against the generated URLs, including side-effect imports
+  such as `import "./init.js"`. It never executes a module or fetches a URL. Check
+  dynamic `import()`, bare names and external URLs separately.
 - **Links.** `check_links` returns a `LinkReport`; assert it with the report as the message:
 
   ```rust

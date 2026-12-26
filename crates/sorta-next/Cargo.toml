@@ -10,7 +10,7 @@ description = "A small file-routed HTML framework on axum: pages, layouts, check
 readme = "README.md"
 keywords = ["web", "axum", "html", "ssr", "file-routing"]
 categories = ["web-programming::http-server", "template-engine"]
-include = ["src/**/*.rs", "README.md", "LICENSE", "CONVENTIONS.md"]
+include = ["src/**/*.rs", "src/testing/imports.cjs", "README.md", "LICENSE", "CONVENTIONS.md"]
 
 [dependencies]
 axum = "0.8"
@@ -30,6 +30,7 @@ tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["compression-br", "compression-gzip"], optional = true }
 brotli = { version = "9", optional = true }
 flate2 = { version = "1", optional = true }
+serde_json = { version = "1", optional = true }
 
 [features]
 default = ["compression"]
@@ -40,7 +41,7 @@ compression = ["dep:tower-http"]
 export = ["dep:brotli", "dep:flate2"]
 # `sorta_next::testing`: in-process requests and HTML helpers for a site's tests. Enable it in
 # `[dev-dependencies]` only.
-testing = []
+testing = ["dep:serde_json"]
 
 [dev-dependencies]
 sorta-next = { path = ".", features = ["testing", "export"] }

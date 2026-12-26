@@ -51,12 +51,22 @@ const BROTLI_WINDOW: u32 = 22;
 pub struct Routes {
     pages: Vec<String>,
     files: Vec<String>,
+    required: Vec<String>,
 }
 
 impl Routes {
     /// Visits each of `pages`, normally `app::FIXED_PATHS`.
     pub fn new(pages: &[&str]) -> Self {
-        Self { pages: pages.iter().map(|path| (*path).to_owned()).collect(), files: Vec::new() }
+        Self { pages: pages.iter().map(|path| (*path).to_owned()).collect(), ..Self::default() }
+    }
+
+    /// Require these URLs in the planned output before clearing the last export.
+    /// This does not add routes or force dynamic pages to be written. Repeatable.
+    /// Use [`Dir::require_paths`](crate::exported::Dir::require_paths) again after packaging.
+    #[must_use]
+    pub fn require_paths(mut self, paths: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+        self.required.extend(paths.into_iter().map(|path| path.as_ref().to_owned()));
+        self
     }
 
     /// Also writes the route at `path` (`"/feed.xml"`) as a file, with its content type, whether
@@ -156,6 +166,8 @@ impl fmt::Display for Report {
 pub enum Error {
     /// The directory is not empty and has no marker file from an earlier export.
     UnsafeDir(PathBuf),
+    /// Required URLs that would be missing or have an empty HTML body.
+    Incomplete(Vec<String>),
     /// A page marked `.prerender()`, or a [`Routes::file`], answered something other than 200 OK.
     Status {
         path: String,
@@ -181,6 +193,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Error::Incomplete(paths) => write!(f, "required exports missing or empty: {}", paths.join(", ")),
             Error::UnsafeDir(dir) => write!(
                 f,
                 "refusing to export into {}: it is not empty and has no valid {MARKER_FILE} file. Export deletes everything in its directory; give it a new or empty one.",
@@ -320,6 +333,17 @@ pub async fn export(router: Router, routes: impl Into<Routes>, dir: &Path) -> Re
         }
     }
 
+    if !routes.required.is_empty() {
+        let planned: std::collections::HashSet<_> = outputs
+            .iter()
+            .filter(|(_, _, file, body, _)| *file || !body.is_empty())
+            .map(|(path, ..)| path.as_str())
+            .collect();
+        let missing: Vec<_> = routes.required.into_iter().filter(|path| !planned.contains(path.as_str())).collect();
+        if !missing.is_empty() {
+            return Err(Error::Incomplete(missing));
+        }
+    }
     clear_dir(dir)?;
     let mut marker = String::from(MARKER_TEXT);
     marker.push('\n');

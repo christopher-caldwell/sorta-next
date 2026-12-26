@@ -120,27 +120,27 @@ async fn internal_links_resolve() {
 /// The four content pages are `.prerender()`: exported, then answered from the files.
 #[tokio::test]
 async fn content_pages_are_exported_and_served_from_files() {
-    assert_eq!(crate::app::FIXED_PATHS, ["/", "/manage", "/privacy", "/sms-terms"]);
+    let pages = ["/", "/manage", "/privacy", "/sms-terms"];
+    assert_eq!(crate::app::FIXED_PATHS, pages);
+    let files = ["/robots.txt", "/sitemap.xml"];
+    let required = [pages.as_slice(), &files].concat();
     let dir = tempfile::tempdir().unwrap();
-    let report = sorta_next::export::export(crate::site(), crate::app::FIXED_PATHS, dir.path()).await.unwrap();
+    let routes = sorta_next::export::Routes::new(crate::app::FIXED_PATHS).require_paths(&required);
+    let report = sorta_next::export::export(crate::site(), routes, dir.path()).await.unwrap();
     assert_eq!(report.written.len(), 6, "four pages and two files:\n{report}");
     assert!(report.skipped.is_empty(), "{report}");
     // security.txt reads the clock: not written, still answered per request.
     assert!(!dir.path().join(".well-known").exists());
 
     let router = sorta_next::exported::serve(crate::site(), dir.path());
+    sorta_next::testing::check_exports(&router, &required, Some(&crate::site())).await.unwrap();
     for path in crate::app::FIXED_PATHS {
-        let file = get(&router, path).await;
-        assert_eq!(file.status, StatusCode::OK, "{path}");
-        assert!(file.headers.contains_key(header::ETAG), "{path} answered from the file");
-        assert_eq!(file.text(), get(&crate::router(), path).await.text(), "{path}");
+        assert!(get(&router, path).await.headers.contains_key(header::ETAG), "{path}");
     }
     // The text routes are answered from files too, with the same bytes and content type.
-    for path in ["/robots.txt", "/sitemap.xml"] {
+    for path in files {
         let file = get(&router, path).await;
         let rendered = get(&crate::router(), path).await;
-        assert_eq!(file.text(), rendered.text(), "{path}");
-        assert_eq!(file.headers[header::CONTENT_TYPE], rendered.headers[header::CONTENT_TYPE], "{path}");
         assert!(file.headers.contains_key(header::LAST_MODIFIED), "{path} answered from the file");
         assert!(rendered.headers[header::ETAG].to_str().unwrap().starts_with("W/"), "{path} validated by the layer");
     }

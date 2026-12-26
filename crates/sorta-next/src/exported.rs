@@ -122,6 +122,7 @@ struct File {
 #[derive(Clone, Debug)]
 struct Entry {
     content_type: HeaderValue,
+    empty_page: bool,
     /// Best first: brotli, gzip, then the original, which is always present.
     files: Vec<File>,
 }
@@ -139,6 +140,7 @@ impl Entry {
             PathBuf::from(name)
         };
         let mut files = Vec::new();
+        let mut empty_page = false;
         for (path, encoding, tag) in
             [(with(".br"), Some("br"), "br"), (with(".gz"), Some("gzip"), "gz"), (original.to_path_buf(), None, "id")]
         {
@@ -148,6 +150,9 @@ impl Entry {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error),
             };
+            if encoding.is_none() {
+                empty_page = original.ends_with("index.html") && metadata.len() == 0;
+            }
             let modified = metadata.modified()?;
             let since_epoch = modified.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
             let nanos = since_epoch.as_nanos();
@@ -162,7 +167,7 @@ impl Entry {
                 modified: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(since_epoch.as_secs()),
             });
         }
-        Ok(files.last().is_some_and(|file| file.encoding.is_none()).then_some(Self { content_type, files }))
+        Ok(files.last().is_some_and(|file| file.encoding.is_none()).then_some(Self { content_type, empty_page, files }))
     }
 
     /// The best file the client accepts: brotli, then gzip, then the original. The original
@@ -257,7 +262,7 @@ impl Dir {
     }
 
     /// Checks the index built by [`open`](Self::open) before serving. Lists every missing
-    /// page or extra file in one error. Pass exact URL paths, omitting dynamic routes.
+    /// page or extra file and zero-byte page in one error. Pass exact URL paths, omitting dynamic routes.
     /// This does not read the files again or require compressed copies.
     ///
     /// ```no_run
@@ -268,18 +273,28 @@ impl Dir {
     /// # }
     /// ```
     pub fn require_paths(&self, paths: impl IntoIterator<Item = impl AsRef<str>>) -> io::Result<()> {
-        let missing: Vec<_> = paths
-            .into_iter()
-            .filter(|path| !self.entries.contains_key(path.as_ref()))
-            .map(|path| path.as_ref().to_owned())
-            .collect();
-        if missing.is_empty() {
+        let mut missing = Vec::new();
+        let mut empty = Vec::new();
+        for path in paths {
+            let path = path.as_ref();
+            match self.entries.get(path) {
+                None => missing.push(path.to_owned()),
+                Some(entry) if entry.empty_page => empty.push(path.to_owned()),
+                Some(_) => {}
+            }
+        }
+        if missing.is_empty() && empty.is_empty() {
             return Ok(());
         }
-        Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("{}: export is missing required URLs: {}", self.path.display(), missing.join(", ")),
-        ))
+        let mut errors = Vec::new();
+        if !missing.is_empty() {
+            errors.push(format!("export is missing required URLs: {}", missing.join(", ")));
+        }
+        if !empty.is_empty() {
+            errors.push(format!("empty required pages: {}", empty.join(", ")));
+        }
+        let kind = if missing.is_empty() { io::ErrorKind::InvalidData } else { io::ErrorKind::NotFound };
+        Err(io::Error::new(kind, format!("{}: {}", self.path.display(), errors.join("; "))))
     }
 
     /// How many URL paths it answers.
