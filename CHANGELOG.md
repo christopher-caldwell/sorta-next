@@ -6,7 +6,8 @@ All crates in this repository (<https://github.com/christopher-caldwell/sorta-ne
 ## Unreleased
 
 - `sorta_next::testing::check_links` requests the internal links on the pages a test names, and
-  reports broken targets with their sources, redirect loops and obsolete exceptions.
+  reports broken targets with their sources, redirect loops and obsolete exceptions. It
+  follows local redirects even when a query parameter contains an absolute URL.
 - `sorta_next::exported::ExportReadFailed` is a response extension on the router's answer when
   an exported file could not be read. The fallback itself is unchanged.
 

@@ -36,6 +36,7 @@ fn site() -> Router {
         .route("/loop", redirect("/loop2"))
         .route("/loop2", redirect("/loop"))
         .route("/dead", redirect("/gone"))
+        .route("/with-query", redirect("/gone?return=https://example.com"))
         .route("/relative", redirect("ok"))
         .route("/hop/0", redirect("/hop/1"))
         .route("/hop/1", redirect("/hop/2"))
@@ -43,6 +44,14 @@ fn site() -> Router {
         .route("/hop/3", redirect("/hop/4"))
         .route("/hop/4", redirect("/hop/5"))
         .route("/hop/5", redirect("/ok"))
+}
+
+#[tokio::test]
+async fn a_url_in_the_query_does_not_make_a_local_redirect_external() {
+    let router = site().route("/query", page(r#"<a href="/with-query">local</a>"#));
+    let report = check_links(&router, &["/query"], &[]).await;
+    assert_eq!(report.broken.len(), 1);
+    assert_eq!(report.broken[0].problem, "404 Not Found after /with-query -> /gone?return=https://example.com");
 }
 
 #[tokio::test]

@@ -110,8 +110,8 @@ async fn trailing_slash_is_not_found() {
 /// Every internal URL on every HTML page resolves through the router.
 #[tokio::test]
 async fn internal_links_resolve() {
-    // PAGES also lists the 404 page, which is not a page that must answer 200.
-    let pages: Vec<&str> = PAGES.iter().map(|(path, _, _)| *path).filter(|path| *path != "/no-such-page").collect();
+    let pages: Vec<&str> =
+        PAGES.iter().filter(|(_, _, status)| status.is_success()).map(|(path, _, _)| *path).collect();
     let report = check_links(&crate::router(), &pages, &[]).await;
     assert!(report.checked > 5, "only {} links found; is internal_links working?", report.checked);
     assert!(report.is_ok(), "{report}");

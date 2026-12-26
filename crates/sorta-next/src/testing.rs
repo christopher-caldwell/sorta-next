@@ -194,7 +194,7 @@ async fn link_problem(router: &Router, target: &str) -> Option<String> {
                 _ => format!("{status} after {}", visited.join(" -> ")),
             });
         };
-        if location.starts_with("//") || location.contains("://") {
+        if location.starts_with("//") || location.parse::<Uri>().is_ok_and(|uri| uri.scheme().is_some()) {
             return None;
         }
         if !location.starts_with('/') {

@@ -1018,7 +1018,7 @@ insta = "1"
 ```
 
 ```rust
-use sorta_next::testing::{get, internal_links, post_form, pretty, send};
+use sorta_next::testing::{check_links, get, internal_links, post_form, pretty, send};
 
 #[tokio::test]
 async fn privacy() {
@@ -1053,10 +1053,11 @@ the check is that the page went through the generated router, not that a layout 
   Each listed page must answer 2xx, and so must each link on it, directly or through at most
   5 redirects. Fragments are dropped, and linked pages are not crawled. A failure names the
   target and the pages that link to it. The third argument lists targets known to be broken;
-  one that now resolves or is no longer linked fails the test, so delete it. Relative links,
-  fragments and other hosts are not checked, a redirect to an absolute URL (even the site's
-  own origin) is accepted unrequested, and a relative `Location` fails. Every link is
-  requested: use a router whose GETs write nothing and call no live service.
+  one that now resolves or is no longer linked fails the test, so delete it. The helper skips
+  relative links and fragment-only links. It follows root-relative redirects even when a
+  query parameter contains another URL. It accepts absolute URLs (including the site's own
+  origin) and `//host` redirects without requesting them. A path-relative `Location` fails.
+  Use a fixture router whose GETs write nothing and call no live service.
 - Snapshots are in `src/snapshots/`. After an intended change, accept the new ones with
   `INSTA_UPDATE=always cargo test` (or `cargo insta accept`, if installed), then read the diff.
 - The component macro's and `rsx!`'s compile errors are tested with `trybuild` in
