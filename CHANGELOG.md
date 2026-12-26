@@ -3,7 +3,7 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
-## Unreleased
+## 0.0.6 (2026-12-26)
 
 - `sorta_next::testing::check_links` requests the internal links on the pages a test names, and
   reports broken targets with their sources, redirect loops and obsolete exceptions. It

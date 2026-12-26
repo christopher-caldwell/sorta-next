@@ -366,3 +366,14 @@ If export refuses a path, reserve the marker and page indexes for the framework 
 keep files out of paths needed as directories. Use a fresh output directory if the
 marker is invalid. Keep private or cookie-setting responses dynamic. Move shared
 response headers such as `X-Robots-Tag` outside file serving.
+
+## Upgrading from 0.0.5 to 0.0.6
+
+Set both `sorta-next` and `sorta-next-build` to `0.0.6`, then run
+`cargo update -p sorta-next -p sorta-next-build`. Commit the lockfile and rebuild
+the site, including its export. No handler changes are required.
+
+To count failed reads of indexed files, check the response extensions for
+`sorta_next::exported::ExportReadFailed` before counting rendered pages. The
+router still supplies the fallback. To check links through a local fixture router,
+enable `testing` in dev-dependencies and use `sorta_next::testing::check_links`.
