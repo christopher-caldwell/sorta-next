@@ -36,6 +36,56 @@ async fn main() {
 
 #[cfg(test)]
 mod tests {
+    use super::app::routes::article;
+    use sorta_next::{route_params::{Error, collect_paths}, testing::get};
+
+    const RAW_SLUG: &str = "café &? #%2F";
+    const ARTICLE: &str = "/articles/caf%C3%A9%20%26%3F%20%23%252F";
+
+    #[tokio::test]
+    async fn generated_route_takes_one_raw_segment() {
+        let router = super::router();
+        assert_eq!(article(RAW_SLUG).unwrap(), ARTICLE);
+        let page = get(&router, ARTICLE).await;
+        assert_eq!(page.status, 200);
+        assert!(page.text().contains("<p>café &amp;? #%2F</p>"));
+        assert_eq!(get(&router, &article("unknown").unwrap()).await.status, 404);
+        assert_eq!(get(&router, "/articles/fixed").await.status, 200);
+        assert_eq!(article("fixed"), Err(Error::FixedPath("/articles/fixed".into())));
+        for segment in ["", ".", "..", "a/b", "a\\b"] {
+            assert_eq!(article(segment), Err(Error::InvalidSegment(segment.into())));
+        }
+        assert_eq!(collect_paths([article("runtime"), article(RAW_SLUG)]).unwrap(), [ARTICLE, "/articles/runtime"]);
+        assert_eq!(collect_paths([article("runtime"), article("runtime")]), Err(Error::DuplicatePath("/articles/runtime".into())));
+    }
+
+    #[cfg(feature = "export")]
+    #[tokio::test]
+    async fn generated_routes_export() {
+        use sorta_next::{export, exported};
+
+        let dir = std::path::PathBuf::from(std::env::var_os("ROUTE_ACCEPTANCE_EXPORT_DIR").unwrap());
+        let paths = collect_paths([article("runtime"), article(RAW_SLUG), article("unknown")]).unwrap();
+        let paths: Vec<_> = paths.iter().map(String::as_str).collect();
+        let router = super::router();
+        let report = export::export(router.clone(), export::Routes::new(&paths).require_paths([ARTICLE]), &dir).await.unwrap();
+        assert!(report.skipped.iter().any(|entry| entry.path == "/articles/runtime"));
+        let previous = std::fs::read(dir.join("articles/caf%C3%A9%20%26%3F%20%23%252F/index.html")).unwrap();
+        let served = exported::serve(router.clone(), &dir);
+        let response = get(&served, ARTICLE).await;
+        assert!(response.extensions.get::<exported::Exported>().is_some());
+        assert_eq!(response.body.as_ref(), previous);
+        assert_eq!(get(&served, &article("unknown").unwrap()).await.status, 404);
+        assert!(get(&served, "/articles/runtime").await.extensions.get::<exported::Exported>().is_none());
+
+        for candidates in [[article("fixed"), article(RAW_SLUG)], [article(RAW_SLUG), article(RAW_SLUG)]] {
+            assert!(collect_paths(candidates).is_err());
+            let fresh = get(&served, ARTICLE).await;
+            assert!(fresh.extensions.get::<exported::Exported>().is_some());
+            assert_eq!(fresh.body.as_ref(), previous);
+        }
+    }
+
     #[tokio::test]
     async fn embedded_assets_are_served() {
         let router = super::router();

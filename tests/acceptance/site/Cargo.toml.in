@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+export = ["sorta-next/export"]
+
 [dependencies]
 sorta-next = { path = "@REPO@/crates/sorta-next" }
 axum = "0.8"

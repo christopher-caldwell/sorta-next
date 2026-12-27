@@ -5,6 +5,9 @@ All crates in this repository (<https://github.com/christopher-caldwell/sorta-ne
 
 ## Unreleased
 
+- Opt-in `sorta_next_build::generate_with_route_builders` generates fallible builders for
+  selected single-parameter patterns. `route_params::collect_paths` sorts and validates
+  concrete paths from app-supplied records.
 - Opt-in `Crawl::sitemaps` serves a shared URL list at multiple paths, sitemap indexes,
   and permanent redirects. `robots_sitemap` chooses the advertised path.
 - Opt-in `metadata::Site::render` combines root-layout defaults and typed page overrides

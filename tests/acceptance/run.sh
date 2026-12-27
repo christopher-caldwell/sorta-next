@@ -32,6 +32,7 @@ fi
 # workspace's lockfile and [patch] (none) cannot leak in.
 export CARGO_TARGET_DIR="$repo/target/acceptance"
 cargo test --quiet
+ROUTE_ACCEPTANCE_EXPORT_DIR="$work/article-export" cargo test --quiet --features export generated_routes_export
 cargo build --quiet
 
 PORT="$port" "$CARGO_TARGET_DIR/debug/hello" &
@@ -52,6 +53,16 @@ curl --silent --fail "http://127.0.0.1:$port/sitemap.xml" | grep -q '<loc>https:
 curl --silent --fail "http://127.0.0.1:$port/robots.txt" | grep -q 'Sitemap: https://example.com/sitemap.xml' \
     || { echo "acceptance: /robots.txt did not name the sitemap" >&2; exit 1; }
 echo "acceptance: ok (a site with only sorta-next and sorta-next-build builds, passes its tests, and serves /)"
+
+cp src/main.rs "$work/main.rs"
+printf '\nfn wrong_arity() { let _ = app::routes::article("first", "second"); }\n' >> src/main.rs
+if cargo check --quiet > arity.log 2>&1; then
+    echo "acceptance: a single-segment route builder accepted two arguments" >&2
+    exit 1
+fi
+grep -Fq 'takes 1 argument but 2 arguments were supplied' arity.log || { cat arity.log >&2; exit 1; }
+mv "$work/main.rs" src/main.rs
+echo "acceptance: generated single-segment builder rejected an extra argument"
 
 # Rename the page without touching the link, then update the reference and check again.
 mv src/app/about src/app/overview

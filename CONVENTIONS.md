@@ -162,6 +162,29 @@ Keep independent required-page checks, external URLs and query presets in the si
 To see the routes a site has, read the comment at the top of the generated file:
 `head -20 target/debug/build/<site>-*/out/routes.rs`.
 
+### Concrete paths for parameterized pages
+
+To generate builders as well as fixed constants, use this in `build.rs`:
+
+```rust
+sorta_next_build::generate_with_route_builders(&[
+    ("news", "/news/{slug}"), // src/app/(content)/news/[slug]/page.rs
+]);
+```
+
+A declaration names a function and the discovered Axum pattern, without route groups.
+`app::routes::news(raw_slug)` takes one raw `&str` and returns a `Result<String, route_params::Error>`.
+It percent-encodes the UTF-8 bytes once, including any literal percent sign, and rejects
+empty segments, slash, backslash, `.`, `..`, and URLs that would shadow an existing fixed page.
+Families with several parameters or a catch-all continue to use their existing routes.
+
+Use the same builder for links and for an app-supplied record iterator. For example,
+`sorta_next::route_params::collect_paths(posts.iter().map(|post| app::routes::news(post.slug)))`
+returns a sorted list or an error identifying the invalid or duplicate path. Validate before
+calling export, then pass the fixed and concrete paths to `export::Routes::new`. A page still
+needs `.prerender()` to be written. Choose the public records separately for `sitemap_extra`;
+an export may include pages that should stay unlisted. The framework never enumerates records.
+
 Every file starts with `use sorta_next::prelude::*;`.
 
 ## Pages
