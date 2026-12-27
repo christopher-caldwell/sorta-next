@@ -494,6 +494,41 @@ pub fn origin() -> &'static str { ORIGIN.get().map_or("http://127.0.0.1:4020", S
 // in main(): ORIGIN.set(std::env::var("ORIGIN").unwrap_or_default()).ok();
 ```
 
+### Document and sharing tags
+
+A root layout can call `metadata::Site::render(origin, meta)` inside `<head>`.
+Supply a trusted HTTP(S) site origin. The default canonical and Open Graph URLs use
+that origin and `meta.path`. Place `(&meta.head)` separately where the layout needs it.
+
+```rust
+use sorta_next::metadata::{Image, OpenGraph, Site};
+
+const METADATA: Site<'static> = Site {
+    title_template: Some("{title} | Example"),
+    description: Some("About Example"),
+    image: Some(Image { url: "/sharing.png", alt: None, dimensions: Some((1200, 630)) }),
+    open_graph: Some(OpenGraph { kind: Some("website"), site_name: Some("Example"), locale: None }),
+    twitter_card: Some("summary_large_image"),
+};
+
+// In the root layout's <head>:
+// (METADATA.render("https://example.com", meta))
+// (&meta.head)
+```
+
+Use `Page::with(metadata::Overrides { ... })` to supply page choices. The single
+document title uses `Meta::title` and the optional template, or the page title as written
+with `absolute_title: true`. Sharing titles, descriptions and images use a channel override
+first, then the resolved page value and its site fallback. A replacement image supplies
+its own alt text and dimensions.
+
+`Field::Omit` suppresses a value without falling back. Set `canonical` and `og_url`
+independently, and use `.noindex()` to control indexing. For a private page, explicitly
+omit any inherited description, canonical and sharing channels it should leave out, and
+give it a public-safe title. URL and image overrides can be root-relative or absolute
+HTTP(S) URLs. The renderer emits its own tags only. Keep custom head tags in the caller
+and remove any duplicate title or sharing tags when opting in.
+
 ## Components
 
 A component is a function marked `#[component]`. The tag is the function name in PascalCase.

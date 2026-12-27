@@ -55,6 +55,7 @@ pub mod crawl;
 pub mod export;
 pub mod exported;
 mod fetch;
+pub mod metadata;
 mod negotiate;
 #[cfg(feature = "testing")]
 pub mod testing;
