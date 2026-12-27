@@ -5,6 +5,8 @@ All crates in this repository (<https://github.com/christopher-caldwell/sorta-ne
 
 ## Unreleased
 
+- `tailwind_with_fonts` and `stylesheet_with_fonts` validate local font declarations and
+  generate CSS and opt-in preload links for existing public font URLs.
 - `fetch_html` checks the expected status and identity HTML of an in-process request.
   `export::Routes::not_found` can write a validated `404.html` fallback artifact.
 - Opt-in `sorta_next_build::generate_with_route_builders` generates fallible builders for

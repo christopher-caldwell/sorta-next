@@ -1239,14 +1239,49 @@ give a component's rules their own class names.
 
 - The root layout links it: `<link rel="stylesheet" href=(crate::styles::HREF)>`. Pages do
   not add stylesheets of their own.
-- `styles/app.css` holds everything: `@import "tailwindcss";`, the `@source` lines, the
-  theme (brand colours and fonts in `@theme`), `@font-face` rules, and any plain CSS rules.
-  The calendar's is the example.
+- `styles/app.css` holds `@import "tailwindcss";`, the `@source` lines, the
+  theme (brand colours and fonts in `@theme`), and the site's plain CSS rules.
 - Tailwind scans `src/` (and whatever `@source` adds) for class names as text. It sees
   only complete class names written as plain strings: `class="text-primary"` or a
   `const CARD: &str = "rounded-lg ..."` works, but `class={ "text-" (colour) }` does not
   generate a rule. Choose between whole names instead:
   `class=(if active { "text-primary" } else { "text-text" })`.
+
+### Local fonts
+
+Use `tailwind_with_fonts` or `stylesheet_with_fonts` to declare local faces in `build.rs`.
+Each face becomes one `@font-face` rule in the final hashed, precompressed stylesheet.
+
+```rust
+use sorta_next_build::fonts::{Display, Face, Format, Source, Style, Weight};
+
+fn main() {
+    sorta_next_build::tailwind_with_fonts("styles/app.css", &[Face {
+        family: "Example Variable",
+        sources: &[Source {
+            file: "static/fonts/example-latin.woff2",
+            url: "/fonts/example-latin.woff2",
+            format: Format::Woff2,
+        }],
+        weight: Weight::Range(100, 900),
+        style: Style::Normal,
+        display: Display::Swap,
+        unicode_range: Some("U+0000-00FF"),
+        preload: true,
+    }]);
+}
+```
+
+Keep serving the fonts at their existing URLs. Use crate-relative files and literal
+root-relative URLs with ASCII letters, digits, hyphens, underscores, periods, or tildes
+in each segment. The build checks that files exist and match the WOFF or WOFF2 signature,
+and Cargo watches them for changes. Use a separate face per subset or weight, and list
+fallback formats in CSS preference order when needed.
+
+Put `(crate::styles::FONT_PRELOADS)` in the root layout's head where the links belong.
+Only faces with `preload: true` request one. The first source supplies the URL and
+MIME type, with `crossorigin` for anonymous font loading. Shared URLs emit one link.
+The helpers generate into `OUT_DIR` and leave font hosting to the app.
 
 ## Adding sorta-next to a project
 

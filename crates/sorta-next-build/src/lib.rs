@@ -42,6 +42,7 @@
 //! `build.rs`. Both are hashed into their URLs and precompressed here, at build time.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
     env,
     fmt::Write as _,
@@ -51,6 +52,7 @@ use std::{
 };
 
 mod assets;
+pub mod fonts;
 
 /// Generate `routes.rs` for the pages under `src/app`.
 pub fn generate() {
@@ -232,6 +234,16 @@ fn route_constant_name(url: &str) -> String {
 /// `just setup`), else `tailwindcss` on `PATH`. The output is minified when `PROFILE` is
 /// `release`. Fails the build, with Tailwind's stderr, if Tailwind fails.
 pub fn tailwind(input: &str) {
+    compile_tailwind(input, None);
+}
+
+/// Compile Tailwind as usual, then append local font faces before hashing and compression.
+/// The generated `styles::FONT_PRELOADS` can be placed in the layout's head.
+pub fn tailwind_with_fonts(input: &str, faces: &[fonts::Face<'_>]) {
+    compile_tailwind(input, Some(faces));
+}
+
+fn compile_tailwind(input: &str, faces: Option<&[fonts::Face<'_>]>) {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let input_path = manifest_dir.join(input);
     let input_dir = input_path.parent().unwrap_or(&manifest_dir);
@@ -269,13 +281,23 @@ pub fn tailwind(input: &str) {
     }
 
     let css = fs::read_to_string(&css_path).unwrap();
-    write_styles(&css, input);
+    write_styles(&css, input, faces);
 }
 
 /// Like [`tailwind`] for a site with plain CSS and no Tailwind: joins `inputs` (relative to
 /// the crate) in order and writes the same `styles.rs` (`CSS` and the hashed `HREF`). The
 /// files are used as written: no `@import` resolution, no minifying.
 pub fn stylesheet(inputs: &[&str]) {
+    join_stylesheets(inputs, None);
+}
+
+/// Join plain stylesheets and append local font faces before hashing and compression.
+/// The generated `styles::FONT_PRELOADS` can be placed in the layout's head.
+pub fn stylesheet_with_fonts(inputs: &[&str], faces: &[fonts::Face<'_>]) {
+    join_stylesheets(inputs, Some(faces));
+}
+
+fn join_stylesheets(inputs: &[&str], faces: Option<&[fonts::Face<'_>]>) {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let mut css = String::new();
     for input in inputs {
@@ -291,14 +313,38 @@ pub fn stylesheet(inputs: &[&str]) {
             Err(error) => fail(&format!("could not read the stylesheet {}: {error}", path.display())),
         }
     }
-    write_styles(&css, &inputs.join(", "));
+    write_styles(&css, &inputs.join(", "), faces);
 }
 
 /// Writes `styles.rs` to OUT_DIR: `CSS`, `HREF` with a hash of it, and `ASSETS`, the
 /// stylesheet precompressed for `sorta_next::assets::routes`.
-fn write_styles(css: &str, from: &str) {
+fn write_styles(css: &str, from: &str, faces: Option<&[fonts::Face<'_>]>) {
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-    fs::write(out_dir.join("styles.rs"), assets::styles_code(css, from, &out_dir)).unwrap();
+    let mut css = Cow::Borrowed(css);
+    let fonts = faces.map(|faces| {
+        let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+        let generated = fonts::generate(&root, faces).unwrap_or_else(|error| fail(&error));
+        for file in generated.files {
+            println!("cargo:rerun-if-changed={}", file.display());
+        }
+        if !generated.css.is_empty() {
+            if !css.is_empty() && !css.ends_with('\n') {
+                css.to_mut().push('\n');
+            }
+            css.to_mut().push_str(&generated.css);
+        }
+        generated.preloads
+    });
+    let mut code = assets::styles_code(&css, from, &out_dir);
+    if let Some(preloads) = fonts {
+        // The builder emits only validated literal URLs and known MIME types in the markup.
+        writeln!(
+            code,
+            "/// Preload links for the local font faces that requested them.\n#[allow(dead_code)]\npub const FONT_PRELOADS: ::sorta_next::prelude::Raw<&str> = ::sorta_next::prelude::Raw::dangerously_create({preloads:?});"
+        )
+        .unwrap();
+    }
+    fs::write(out_dir.join("styles.rs"), code).unwrap();
 }
 
 /// Embeds every `*.js` under `dir` (relative to the crate, searched recursively; `*.test.js`
