@@ -5,6 +5,9 @@ All crates in this repository (<https://github.com/christopher-caldwell/sorta-ne
 
 ## Unreleased
 
+- Opt-in `redirects::Table` validates one-hop exact redirects and resolves GET and HEAD
+  with explicit status and query policies. Sites retain their HTTP serving policy.
+
 - Opt-in `image::Image` renders escaped image markup from app-provided URLs, with
   a single typed list of density or width candidates.
 

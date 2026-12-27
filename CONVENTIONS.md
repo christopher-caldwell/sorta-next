@@ -555,6 +555,27 @@ give it a public-safe title. URL and image overrides can be root-relative or abs
 HTTP(S) URLs. The renderer emits its own tags only. Keep custom head tags in the caller
 and remove any duplicate title or sharing tags when opting in.
 
+## Exact redirects
+
+Build a `sorta_next::redirects::Table` once with the app's old paths, using
+`Rule::page(old, new, Status::Permanent, Query::Preserve)` for a local page.
+Pass a live-path check such as `|path| app::FIXED_PATHS.contains(&path)` to
+`Table::new`. Include app-owned dynamic routes and files in that check when
+they could overlap the table. Duplicate sources, invalid paths, live sources,
+unknown local destinations and local targets that redirect again are errors.
+
+For moved files, use `Rule::moved_file(old, assets_origin, new, status, query)`
+with a distinct trusted HTTP(S) origin from app configuration. Both paths start
+with one slash and contain no query, fragment or dot segments. Use percent
+encoding for spaces and non-ASCII characters. The external file host owns its
+own destinations.
+
+Call `table.resolve(method, uri)` from the site's serving layer. It returns a
+status and location for exact GET or HEAD matches. Choose `Status::Temporary`
+(307) or `Status::Permanent` (308) and `Query::Preserve` or `Query::Drop` for
+each rule. Preservation keeps the raw query, including order and repeated keys.
+The site owns API precedence, slash normalization, headers and write responses.
+
 ## Components
 
 A component is a function marked `#[component]`. The tag is the function name in PascalCase.

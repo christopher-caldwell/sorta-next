@@ -58,6 +58,7 @@ mod fetch;
 pub mod image;
 pub mod metadata;
 mod negotiate;
+pub mod redirects;
 pub mod route_params;
 #[cfg(feature = "testing")]
 pub mod testing;
