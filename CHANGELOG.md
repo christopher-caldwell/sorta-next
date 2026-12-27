@@ -5,6 +5,8 @@ All crates in this repository (<https://github.com/christopher-caldwell/sorta-ne
 
 ## Unreleased
 
+- Opt-in `Crawl::sitemaps` serves a shared URL list at multiple paths, sitemap indexes,
+  and permanent redirects. `robots_sitemap` chooses the advertised path.
 - Opt-in `metadata::Site::render` combines root-layout defaults and typed page overrides
   for document, Open Graph and Twitter tags. The robots tag supports independent
   `noindex` and `nofollow` directives.

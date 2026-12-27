@@ -10,19 +10,19 @@
 //!     .install(router);
 //! ```
 //!
-//! [`Crawl::install`] adds the three routes to the router it is given, and nothing else, so the
+//! [`Crawl::install`] adds the crawler routes to the router it is given, and nothing else, so the
 //! result can be merged into a router whose own fallback is set afterwards. A route the site
 //! wrote itself at one of those paths wins: the framework answers only when the router has
 //! none (it answers `404`). So a site that keeps its own `robots.txt`, or names its
 //! sitemap differently, deletes nothing and loses nothing.
 //!
 //! - **`robots.txt`**: `User-agent: *`, the [`disallow`](Crawl::disallow) lines, and a
-//!   `Sitemap:` line naming `/sitemap.xml`.
+//!   `Sitemap:` line naming `/sitemap.xml` by default.
 //! - **`sitemap.xml`**: every fixed page (`app::FIXED_PATHS`) that answers `200`, is not
 //!   marked [`Page::noindex`](crate::Page::noindex) (nor sent `x-robots-tag: noindex`) and is not
 //!   [excluded](Crawl::exclude). The `404` page is not a fixed page and so is never listed.
 //!   [`sitemap_extra`](Crawl::sitemap_extra) adds paths read per request (a listing from a
-//!   database).
+//!   database). Opt in to other list paths, indexes and redirects with [`Crawl::sitemaps`].
 //! - **`security.txt`** (RFC 9116): only when [`security`](Crawl::security) is set. `Expires`
 //!   is 335 days after the request, so it never lapses.
 //!
@@ -33,7 +33,7 @@
 //! request, so neither can go stale in a file.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fmt::Write as _,
     future::Future,
     pin::Pin,
@@ -67,6 +67,17 @@ const SECURITY_LIFETIME: Duration = Duration::from_secs(335 * 24 * 60 * 60);
 
 type Extra = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Vec<String>> + Send>> + Send + Sync>;
 
+/// What a path configured with [`Crawl::sitemaps`] serves.
+#[derive(Clone, Debug)]
+pub enum Sitemap<T> {
+    /// The shared list of URLs.
+    List,
+    /// A sitemap index that names a list path.
+    Index(T),
+    /// A 308 redirect directly to a list or index path.
+    Redirect(T),
+}
+
 /// The site facts the three crawler files are written from. See the [module](self).
 #[derive(Clone)]
 #[must_use]
@@ -79,6 +90,8 @@ pub struct Crawl {
     policy: Option<String>,
     languages: Option<String>,
     extra: Option<Extra>,
+    sitemaps: Option<BTreeMap<String, Sitemap<String>>>,
+    advertised_sitemap: String,
 }
 
 impl std::fmt::Debug for Crawl {
@@ -110,6 +123,8 @@ impl Crawl {
             policy: None,
             languages: None,
             extra: None,
+            sitemaps: None,
+            advertised_sitemap: SITEMAP.into(),
         }
     }
 
@@ -201,25 +216,95 @@ impl Crawl {
         self
     }
 
-    /// Adds the three routes to `router` (state applied, every route and layout of the site in
+    /// Replaces the default `/sitemap.xml` list with the given mapping of sitemap paths.
+    /// All lists share one fixed-page scan and ask for current extras on each request.
+    /// Indexes name a list directly. Redirects go straight to a list or index.
+    ///
+    /// Paths must be literal, non-root, root-relative paths without a trailing slash,
+    /// query, fragment, or percent escapes. Panics for invalid or duplicate paths here,
+    /// or for a missing or incompatible target at [`Self::install`].
+    #[track_caller]
+    pub fn sitemaps(mut self, routes: &[(&str, Sitemap<&str>)]) -> Self {
+        let mut mappings = BTreeMap::new();
+        for &(path, ref kind) in routes {
+            check_sitemap_path(path);
+            let kind = match kind {
+                Sitemap::List => Sitemap::List,
+                Sitemap::Index(target) => {
+                    check_sitemap_path(target);
+                    Sitemap::Index((*target).into())
+                }
+                Sitemap::Redirect(target) => {
+                    check_sitemap_path(target);
+                    Sitemap::Redirect((*target).into())
+                }
+            };
+            assert!(mappings.insert(path.into(), kind).is_none(), "Crawl::sitemaps: duplicate sitemap path {path:?}");
+        }
+        self.sitemaps = Some(mappings);
+        self
+    }
+
+    /// Selects the sitemap path advertised in the framework's robots.txt.
+    /// Defaults to `/sitemap.xml`. The path must be part of the installed sitemap mapping.
+    #[track_caller]
+    pub fn robots_sitemap(mut self, path: &str) -> Self {
+        check_sitemap_path(path);
+        self.advertised_sitemap = path.into();
+        self
+    }
+
+    fn sitemap_at(&self, path: &str) -> Option<&Sitemap<String>> {
+        match &self.sitemaps {
+            Some(mappings) => mappings.get(path),
+            None => (path == SITEMAP).then_some(&Sitemap::List),
+        }
+    }
+
+    #[track_caller]
+    fn check_sitemap_targets(&self) {
+        if let Some(mappings) = &self.sitemaps {
+            for (path, kind) in mappings {
+                match kind {
+                    Sitemap::List => {}
+                    Sitemap::Index(target) => assert!(
+                        matches!(mappings.get(target), Some(Sitemap::List)),
+                        "Crawl::install: index {path:?} must target a configured list, got {target:?}"
+                    ),
+                    Sitemap::Redirect(target) => assert!(
+                        matches!(mappings.get(target), Some(Sitemap::List | Sitemap::Index(_))),
+                        "Crawl::install: redirect {path:?} must target a configured list or index directly, got {target:?}"
+                    ),
+                }
+            }
+        }
+        assert!(
+            self.sitemap_at(&self.advertised_sitemap).is_some(),
+            "Crawl::install: robots.txt names an unconfigured sitemap path {:?}",
+            self.advertised_sitemap
+        );
+    }
+
+    /// Adds the crawler routes to `router` (state applied, every route and layout of the site in
     /// it) and returns it. Call it before `validators()` and `compression()`, and merge
     /// everything else that those layers must cover before calling it: a layer wraps only what
     /// is in the router when `.layer` is called.
     ///
-    /// The result is `router` plus three routes and nothing else, so it can be merged into a
+    /// The result is `router` plus the crawler routes and nothing else, so it can be merged into a
     /// larger router whose own fallback (a `ServeDir`, the 404 page) is set afterwards, and
     /// every page still answers. It can also be mounted at a path, as
     /// `.route("/sitemap.xml", any_service(crawl.install(pages.clone())))`.
     ///
-    /// A route of the site's own at one of the three paths wins. A request for one goes to
+    /// A route of the site's own at one of these paths wins. A request for one goes to
     /// `router` first (a `get` route there, a file in a `ServeDir` fallback) and the framework
     /// answers only what `router` answers with `404`.
     ///
     /// Panics at startup, naming the path and what to do, if `router` already has a
-    /// `route_service` or `nest_service` at exactly one of the three paths: axum cannot put a
+    /// `route_service` or `nest_service` at exactly one of these paths: axum cannot put a
     /// second route there. Serve that file with `get(handler)`, or remove it.
     #[track_caller]
     pub fn install(self, router: Router) -> Router {
+        self.check_sitemap_targets();
         let shared = Arc::new(Shared { inner: router.clone(), crawl: self, listed: tokio::sync::OnceCell::new() });
         // Each path gets an `any` method router (a fallback, which sets no `Allow` header): a `get` route of the site's own
         // at the same path merges with it (axum does not call that an overlap) and keeps its
@@ -233,8 +318,23 @@ impl Crawl {
                 )
             })
         };
-        [ROBOTS, SITEMAP, SECURITY].into_iter().fold(router, mounted)
+        let router = [ROBOTS, SECURITY].into_iter().fold(router, &mounted);
+        match &shared.crawl.sitemaps {
+            Some(mappings) => mappings.keys().map(String::as_str).fold(router, mounted),
+            None => mounted(router, SITEMAP),
+        }
     }
+}
+
+#[track_caller]
+fn check_sitemap_path(path: &str) {
+    let valid = path.strip_prefix('/').is_some_and(|segments| {
+        segments.split('/').all(|segment| {
+            !matches!(segment, "" | "." | "..")
+                && segment.bytes().all(|ch| ch.is_ascii_alphanumeric() || b"-._~!$&'()+,;=:@".contains(&ch))
+        })
+    });
+    assert!(valid && !matches!(path, ROBOTS | SECURITY), "invalid sitemap path {path:?}");
 }
 
 struct Shared {
@@ -257,9 +357,13 @@ async fn serve(State(shared): State<Arc<Shared>>, request: Request) -> Response 
     }
     let supplied = match path.as_str() {
         ROBOTS => Some(shared.robots()),
-        SITEMAP => Some(shared.sitemap().await),
         SECURITY => shared.crawl.security_txt(),
-        _ => None,
+        path => match shared.crawl.sitemap_at(path) {
+            Some(Sitemap::List) => Some(shared.sitemap().await),
+            Some(Sitemap::Index(target)) => Some(shared.sitemap_index(target)),
+            Some(Sitemap::Redirect(target)) => Some(sitemap_redirect(target)),
+            None => None,
+        },
     };
     let Some(mut response) = supplied else { return own };
     // A nested axum router can strip the body before the site's validators run.
@@ -275,6 +379,13 @@ fn text(content_type: &'static str, body: String) -> Response<String> {
     response
 }
 
+fn sitemap_redirect(target: &str) -> Response<String> {
+    let mut response = Response::new(String::new());
+    *response.status_mut() = StatusCode::PERMANENT_REDIRECT;
+    response.headers_mut().insert(header::LOCATION, HeaderValue::from_str(target).expect("a validated sitemap path"));
+    response
+}
+
 impl Shared {
     fn robots(&self) -> Response<String> {
         let mut body = String::from("User-agent: *\n");
@@ -284,8 +395,18 @@ impl Shared {
         for path in &self.crawl.disallow {
             let _ = writeln!(body, "Disallow: {path}");
         }
-        let _ = write!(body, "\nSitemap: {}{SITEMAP}\n", self.crawl.origin);
+        let _ = write!(body, "\nSitemap: {}{}\n", self.crawl.origin, self.crawl.advertised_sitemap);
         let mut response = text("text/plain; charset=utf-8", body);
+        response.extensions_mut().insert(Prerender);
+        response
+    }
+
+    fn sitemap_index(&self, list: &str) -> Response<String> {
+        let url = escape(&format!("{}{list}", self.crawl.origin));
+        let body = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n<sitemap><loc>{url}</loc></sitemap>\n</sitemapindex>\n"
+        );
+        let mut response = text("application/xml; charset=utf-8", body);
         response.extensions_mut().insert(Prerender);
         response
     }
@@ -328,8 +449,9 @@ impl Shared {
     // A server error leaves the cell empty so the next request can retry.
     async fn scan_pages(&self) -> Result<Vec<String>, ()> {
         let mut listed = Vec::new();
+        let mut seen = HashSet::new();
         for path in &self.crawl.pages {
-            if self.crawl.exclude.contains(path) {
+            if self.crawl.exclude.contains(path) || !seen.insert(path.as_str()) {
                 continue;
             }
             let Ok(request) = Request::get(path.as_str()).body(Body::empty()) else { continue };

@@ -731,7 +731,7 @@ let router = app::crawl("https://example.com")
     .layer(sorta_next::compression());
 ```
 
-`install` adds three routes to the router and nothing else, so the result can be merged into
+`install` adds the crawler routes to the router and nothing else, so the result can be merged into
 a larger router that sets its own fallback afterwards (a `ServeDir`, the 404 page) and every
 page still answers. Add a custom `get` route such as `/robots.txt` before `install`.
 With `validators()`, HEAD on a stable framework file returns the GET validator and
@@ -763,6 +763,8 @@ uncompressed length with an empty body, even through a nested router.
         move || { let state = state.clone(); async move { state.listing_paths().await } }
     })   // Vec<String> of paths such as "/listings/42"
     ```
+  - Pass only public URLs as extras. They are already curated by the site, so Crawl
+    does not render those pages or check their indexing metadata.
   - There is no `changefreq` or `priority` (search engines ignore them), and no limit
     handling: split a sitemap yourself past 50,000 URLs.
 - **`/.well-known/security.txt`** (RFC 9116): only when `security` is called. `Contact`,
@@ -781,10 +783,10 @@ uncompressed length with an empty body, even through a nested router.
           .expect("security contact configured")
   }
   ```
-- **Your own route wins.** A request for one of the three paths goes to the router first, and
+- **Your own route wins.** A request for a crawler path goes to the router first, and
   the framework answers only a `404`. A site that keeps a hand-written `robots.txt` (a group
   per crawler), a `get` route, or a file in a `ServeDir` fallback keeps it, and the framework
-  supplies whichever of the three the site does not have. The one thing that cannot share a
+  supplies whichever paths the site does not have. The one thing that cannot share a
   path with the framework's route is a `route_service` or `nest_service` at exactly that
   path: `install` panics at startup saying so. Serve that file with `get(handler)`.
 - **Layer order.** `validators()` (the weak `ETag` and 304) and `compression()` wrap what is
@@ -795,11 +797,25 @@ uncompressed length with an empty body, even through a nested router.
   ```rust
   Router::new().route("/robots.txt", own).layer(validators()).merge(pages) // pages: no ETag
   ```
-- **Keeping an old sitemap address** (`/sitemap-index.xml`, `/sitemap-0.xml`): serve the same
-  body there with a route of your own, or redirect it to `/sitemap.xml` (a `301`). Either way
-  check that the CDN has no redirect the other way (`/sitemap.xml` to the old name), which
-  would loop. The framework's `robots.txt` names `/sitemap.xml`; a site whose crawlers know
-  the old name keeps its own `robots.txt`.
+- **Sitemap mappings.** Opt in with `sitemaps`, which replaces the default
+  `/sitemap.xml` mapping. List paths share one fixed-page scan and each reads fresh extras.
+  An index names a list. A 308 redirect names a list or index directly. Check the public
+  redirect chain separately if the edge rewrites any of these paths.
+
+  ```rust
+  use sorta_next::crawl::{Crawl, Sitemap};
+
+  let crawl = Crawl::new("https://example.com").sitemaps(&[
+      ("/sitemap.xml", Sitemap::Index("/sitemap-0.xml")),
+      ("/sitemap-0.xml", Sitemap::List),
+      ("/legacy-sitemap.xml", Sitemap::Redirect("/sitemap.xml")),
+  ]).robots_sitemap("/sitemap.xml");
+  ```
+
+  Use unique literal root-relative paths, without trailing slash, query, fragment or
+  percent escapes. Installation fails for a missing destination or a redirect to a
+  redirect. The advertised path must be configured, and a site's custom robots.txt
+  still controls its own crawler policies. `nofollow` alone does not exclude a page.
 - **A test of the URL set** (the sitemap lists what you decided, and a new page fails until
   you look at it):
 
@@ -815,9 +831,11 @@ uncompressed length with an empty body, even through a nested router.
       ]);
   }
   ```
-- `export` writes `robots.txt` and the sitemap with no list of files (see "Static pages and
-  compression"). `security.txt` is not written: see there for why. In the export report,
-  `written` holds the pages, then `robots.txt` and the sitemap.
+- `export` automatically visits `robots.txt`, `/sitemap.xml` and `security.txt`.
+  It writes the static robots and sitemap representations. Add other fixed sitemap XML
+  paths with `Routes::file`. Leave redirects and lists with `sitemap_extra` to the
+  router so redirects keep their HTTP status and dynamic extras stay fresh. An index
+  can be exported even when its child list is dynamic.
 
 ## Scripts
 
