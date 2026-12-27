@@ -5,6 +5,7 @@ use axum::{
     routing::get,
 };
 use sorta_next::{
+    crawl::Crawl,
     export, exported, fetch, fetch_request,
     metadata::{Field, Image, OpenGraph, Overrides, Site, Social},
     prelude::*,
@@ -62,6 +63,7 @@ async fn private() -> Page {
         .description("A private preview")
         .noindex()
         .with(Overrides {
+            nofollow: true,
             description: Field::Omit,
             canonical: Field::Omit,
             open_graph: Field::Omit,
@@ -87,6 +89,7 @@ fn site() -> Router {
             get(async || {
                 Page::new("Sharing", "")
                     .with(Overrides {
+                        nofollow: true,
                         og_url: Field::Set("https://social.example.test/preview".into()),
                         image: Field::Omit,
                         ..Default::default()
@@ -120,6 +123,14 @@ async fn rendered_and_exported_documents_keep_the_same_head() {
         assert_eq!(head, testing::pretty(file.split_once("<head>").unwrap().1.split_once("</head>").unwrap().0));
         assert_eq!(head.matches("<title>").count(), 1, "{path}\n{head}");
         assert!(!head.contains("untrusted.test") && !head.contains("viewer=private"), "{head}");
+        let robots: Vec<_> = head.lines().filter(|tag| tag.contains(r#"name="robots""#)).collect();
+        let expected_robots: &[_] = match path {
+            "/private" => &[r#"<meta name="robots" content="noindex, nofollow">"#],
+            "/manage" | "/thank-you" => &[r#"<meta name="robots" content="noindex">"#],
+            "/share" => &[r#"<meta name="robots" content="nofollow">"#],
+            _ => &[],
+        };
+        assert_eq!(robots, expected_robots, "{path}");
 
         let tags = |expected: &[&str], absent: &[&str]| {
             for tag in expected {
@@ -167,13 +178,11 @@ async fn rendered_and_exported_documents_keep_the_same_head() {
                 ],
             ),
             "/private" => tags(
-                &["<title>Sign in | Example</title>", "noindex"],
+                &["<title>Sign in | Example</title>"],
                 &["canonical", "og:", "twitter:", "description", "/private", "A private preview"],
             ),
-            "/manage" => tags(&["noindex"], &["canonical", "og:url"]),
-            "/thank-you" => {
-                tags(&["noindex", r#"property="og:url" content="https://example.test/thank-you""#], &["canonical"])
-            }
+            "/manage" => tags(&[], &["canonical", "og:url"]),
+            "/thank-you" => tags(&[r#"property="og:url" content="https://example.test/thank-you""#], &["canonical"]),
             "/share" => tags(
                 &[
                     r#"rel="canonical" href="https://example.test/share""#,
@@ -184,4 +193,14 @@ async fn rendered_and_exported_documents_keep_the_same_head() {
             _ => unreachable!(),
         }
     }
+}
+
+#[tokio::test]
+async fn nofollow_alone_does_not_exclude_a_page_from_the_sitemap() {
+    let router = Crawl::new(ORIGIN).pages(&["/share", "/private"]).install(site());
+    let sitemap = fetch(&router, "/sitemap.xml").await;
+    assert_eq!(sitemap.status, StatusCode::OK);
+    let xml = sitemap.text();
+    assert!(xml.contains("<loc>https://example.test/share</loc>"), "{xml}");
+    assert!(!xml.contains("<loc>https://example.test/private</loc>"), "{xml}");
 }

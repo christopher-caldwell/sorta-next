@@ -6,7 +6,8 @@ All crates in this repository (<https://github.com/christopher-caldwell/sorta-ne
 ## Unreleased
 
 - Opt-in `metadata::Site::render` combines root-layout defaults and typed page overrides
-  for document, Open Graph and Twitter tags.
+  for document, Open Graph and Twitter tags. The robots tag supports independent
+  `noindex` and `nofollow` directives.
 - Opt-in `sorta_next_build::generate_with_routes` exposes named constants for fixed page
   URLs and reports both source files when their names collide.
 - `testing::check_assets` verifies an embedded asset table through the assembled router,

@@ -58,6 +58,8 @@ pub struct Social {
 pub struct Overrides {
     /// Use the page's title as written, bypassing the site template.
     pub absolute_title: bool,
+    /// Ask crawlers not to follow links on this page. Indexing still uses [`Meta::noindex`].
+    pub nofollow: bool,
     pub description: Field<String>,
     pub image: Field<Image<String>>,
     /// Inherits the page's URL. Independent of indexing and of `og_url`.
@@ -118,14 +120,20 @@ impl Site<'_> {
         };
         let graph = self.open_graph.as_ref().zip(overrides.open_graph.resolve(Some(&default_social)));
         let twitter = self.twitter_card.zip(overrides.twitter.resolve(Some(&default_social)));
+        let robots = match (meta.noindex, overrides.nofollow) {
+            (true, true) => Some("noindex, nofollow"),
+            (true, false) => Some("noindex"),
+            (false, true) => Some("nofollow"),
+            (false, false) => None,
+        };
 
         let head = rsx! {
             <title>(title)</title>
             @if let Some(description) = description {
                 <meta name="description" content=(description)>
             }
-            @if meta.noindex {
-                <meta name="robots" content="noindex">
+            @if let Some(robots) = robots {
+                <meta name="robots" content=(robots)>
             }
             @if let Some(canonical) = &canonical {
                 <link rel="canonical" href=(canonical)>
