@@ -151,6 +151,14 @@ endpoint rendering a fragment), belongs in `src/components`, since nothing outsi
 `app::FIXED_PATHS` is every page URL with no `[param]` or `[...rest]` segment, sorted:
 `export` visits it, and the sitemap lists it (see Sitemaps).
 
+Call `sorta_next_build::generate_with_routes()` in `build.rs` to also use fixed page URLs
+as constants, for example `app::routes::CONTACT`. The root is `HOME`. Names use uppercase
+ASCII letters and replace separators and punctuation with underscores. A digit-leading name
+gets a leading underscore, and a lone underscore becomes `__`. Route groups add no segments.
+If two fixed pages produce the same constant name, the opt-in build reports both files.
+Import a constant under a local alias when the page needs a different name in site code.
+Keep independent required-page checks, external URLs and query presets in the site.
+
 To see the routes a site has, read the comment at the top of the generated file:
 `head -20 target/debug/build/<site>-*/out/routes.rs`.
 

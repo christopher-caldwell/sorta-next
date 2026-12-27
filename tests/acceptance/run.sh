@@ -52,3 +52,15 @@ curl --silent --fail "http://127.0.0.1:$port/sitemap.xml" | grep -q '<loc>https:
 curl --silent --fail "http://127.0.0.1:$port/robots.txt" | grep -q 'Sitemap: https://example.com/sitemap.xml' \
     || { echo "acceptance: /robots.txt did not name the sitemap" >&2; exit 1; }
 echo "acceptance: ok (a site with only sorta-next and sorta-next-build builds, passes its tests, and serves /)"
+
+# Rename the page without touching the link, then update the reference and check again.
+mv src/app/about src/app/overview
+if cargo check --quiet > rename.log 2>&1; then
+    echo "acceptance: the stale ABOUT reference compiled after the page was renamed" >&2
+    exit 1
+fi
+grep -Fq 'cannot find value `ABOUT`' rename.log || { cat rename.log >&2; exit 1; }
+sed 's/routes::ABOUT/routes::OVERVIEW/' src/app/page.rs > src/app/page.rs.new
+mv src/app/page.rs.new src/app/page.rs
+cargo check --quiet
+echo "acceptance: stale ABOUT reference failed after rename, OVERVIEW compiled"

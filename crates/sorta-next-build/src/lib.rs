@@ -33,6 +33,7 @@
 //! it to `middleware.rs` files; the site still applies it with `.with_state`. Besides it, the
 //! generated file has `FIXED_PATHS`: the URL of every page with no path parameter, for
 //! `sorta_next::export`, and `crawl(origin)`, a `sorta_next::crawl::Crawl` for those pages.
+//! Use [`generate_with_routes`] to also expose those URLs as named constants in `app::routes`.
 //!
 //! The crate that includes the routes defines `crate::AppState`.
 //!
@@ -41,6 +42,7 @@
 //! `build.rs`. Both are hashed into their URLs and precompressed here, at build time.
 
 use std::{
+    collections::HashMap,
     env,
     fmt::Write as _,
     fs,
@@ -50,14 +52,26 @@ use std::{
 
 mod assets;
 
+/// Generate `routes.rs` for the pages under `src/app`.
 pub fn generate() {
+    generate_app(false);
+}
+
+/// Generate the same router and `FIXED_PATHS` as [`generate`], plus a `routes` module
+/// containing a named constant for each fixed page. Fails the build if two fixed pages
+/// map to the same constant name.
+pub fn generate_with_routes() {
+    generate_app(true);
+}
+
+fn generate_app(with_routes: bool) {
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("src/app");
     println!("cargo:rerun-if-changed={}", root.display());
     if !root.is_dir() {
         fail(&missing_app_message(&env::var("CARGO_PKG_NAME").unwrap_or_default(), &root));
     }
 
-    let code = generate_from(&root);
+    let code = generate_from(&root, with_routes);
 
     let dest = PathBuf::from(env::var("OUT_DIR").unwrap()).join("routes.rs");
     fs::write(dest, code).unwrap();
@@ -74,9 +88,8 @@ fn missing_app_message(package: &str, root: &Path) -> String {
 /// The generated source for the app directory `app_dir`, the body of `routes.rs`.
 ///
 /// Panics, naming both files, if two pages map to the same URL. Under `build.rs` that fails
-/// the build with the message. Private: `generate` is the entry point, and the unit tests
-/// call this.
-fn generate_from(app_dir: &Path) -> String {
+/// the build with the message. With route constants enabled, also rejects duplicate names.
+fn generate_from(app_dir: &Path, with_routes: bool) -> String {
     let mut out = Output::default();
     let router = visit(app_dir, &[], &mut out);
 
@@ -97,11 +110,12 @@ fn generate_from(app_dir: &Path) -> String {
         "/// Every page, with its layouts and middleware. `state` is handed to the `middleware.rs` files; apply it\n/// to the router with `.with_state` as usual.\npub fn router(state: &crate::AppState) -> ::axum::Router<crate::AppState> {{\n    ::sorta_next::__private::app({router}(state))\n}}"
     )
     .unwrap();
-    let mut fixed: Vec<&str> = out.pages.iter().map(|(url, _)| url.as_str()).filter(|url| !url.contains('{')).collect();
+    let mut fixed: Vec<_> = out.pages.iter().filter(|(url, _)| !url.contains('{')).collect();
     fixed.sort_unstable();
+    let fixed_paths: Vec<_> = fixed.iter().map(|(url, _)| url.as_str()).collect();
     writeln!(
         code,
-        "\n/// The URL of every page without a `[param]` or `[...rest]` segment: what `<site> export`\n/// visits, sorted. Only those marked `.prerender()` are written.\n#[allow(dead_code)]\npub const FIXED_PATHS: &[&str] = &{fixed:?};"
+        "\n/// The URL of every page without a `[param]` or `[...rest]` segment: what `<site> export`\n/// visits, sorted. Only those marked `.prerender()` are written.\n#[allow(dead_code)]\npub const FIXED_PATHS: &[&str] = &{fixed_paths:?};"
     )
     .unwrap();
     writeln!(
@@ -109,7 +123,39 @@ fn generate_from(app_dir: &Path) -> String {
         "\n/// `robots.txt`, `sitemap.xml` and `security.txt` for this site (`sorta_next::crawl`), with the sitemap's pages set\n/// to `FIXED_PATHS`. Add the site's facts, then `.install(router)`.\n#[allow(dead_code)]\npub fn crawl(origin: &str) -> ::sorta_next::crawl::Crawl {{\n    ::sorta_next::crawl::Crawl::new(origin).pages(FIXED_PATHS)\n}}"
     )
     .unwrap();
+    if with_routes {
+        write_route_constants(&mut code, &fixed);
+    }
     code
+}
+
+fn write_route_constants(code: &mut String, fixed: &[&(String, PathBuf)]) {
+    writeln!(code, "\n/// Named URLs for fixed pages.\n#[allow(dead_code)]\npub mod routes {{").unwrap();
+    let mut names = HashMap::new();
+    for (url, file) in fixed {
+        let name = route_constant_name(url);
+        if let Some(other) = names.insert(name.clone(), file) {
+            panic!(
+                "sorta-next-build: two pages generate the route constant {name}:\n  {}\n  {}\nRename or move one of them.",
+                other.display(),
+                file.display()
+            );
+        }
+        writeln!(code, "    pub const {name}: &str = {url:?};").unwrap();
+    }
+    writeln!(code, "}}").unwrap();
+}
+
+fn route_constant_name(url: &str) -> String {
+    if url == "/" {
+        return "HOME".into();
+    }
+    let mut name: String =
+        url[1..].chars().map(|ch| if ch.is_ascii_alphanumeric() { ch.to_ascii_uppercase() } else { '_' }).collect();
+    if name == "_" || name.as_bytes()[0].is_ascii_digit() {
+        name.insert(0, '_');
+    }
+    name
 }
 
 /// Compiles `input` (relative to the crate) with Tailwind and writes `styles.rs` to OUT_DIR.
@@ -435,7 +481,7 @@ mod tests {
     #[test]
     fn distinct_urls_have_distinct_rust_names() {
         let dir = app(&["page.rs", "foo-bar/page.rs", "foo_bar/page.rs", "root/page.rs"]);
-        let code = generate_from(dir.path());
+        let code = generate_from(dir.path(), false);
         let modules: std::collections::HashSet<_> = code.lines().filter(|line| line.starts_with("mod page_")).collect();
         assert_eq!(modules.len(), 4, "{code}");
     }
@@ -498,7 +544,7 @@ mod tests {
     #[test]
     fn page_is_a_get_route_at_its_url() {
         let dir = app(&["page.rs", "blog/[slug]/page.rs"]);
-        let code = generate_from(dir.path());
+        let code = generate_from(dir.path(), false);
         let lines = lines(&code);
         assert!(lines.contains(&r#"router = router.route("/", ::axum::routing::get(page_0::page));"#));
         assert!(lines.contains(&r#"router = router.route("/blog/{slug}", ::axum::routing::get(page_2::page));"#));
@@ -510,7 +556,7 @@ mod tests {
     #[test]
     fn layout_wraps_its_directory_router() {
         let dir = app(&["layout.rs", "page.rs", "legal/layout.rs", "legal/terms/page.rs"]);
-        let code = generate_from(dir.path());
+        let code = generate_from(dir.path(), false);
         let lines = lines(&code);
         assert!(lines.contains(&"::sorta_next::__private::with_layout(router, layout_0_layout)"));
         assert!(lines.contains(&"::sorta_next::__private::with_layout(router, layout_1_layout)"));
@@ -538,7 +584,7 @@ mod tests {
             "admin/page.rs",
             "admin/users/page.rs",
         ]);
-        let code = generate_from(dir.path());
+        let code = generate_from(dir.path(), false);
         let admin_fn = code.split("fn router_1(").nth(1).unwrap();
         let admin_body = admin_fn.split("\n}\n").next().unwrap();
         let merged = admin_body.find("router = router.merge(router_2(state));").unwrap();
@@ -553,7 +599,7 @@ mod tests {
     #[test]
     fn middleware_with_no_page_below_fails_naming_the_file() {
         let dir = app(&["page.rs", "empty/middleware.rs"]);
-        let error = std::panic::catch_unwind(|| generate_from(dir.path())).unwrap_err();
+        let error = std::panic::catch_unwind(|| generate_from(dir.path(), false)).unwrap_err();
         let message = error.downcast_ref::<String>().unwrap();
         assert!(message.contains(&dir.path().join("empty/middleware.rs").display().to_string()), "{message}");
         assert!(message.contains("wraps no page"), "{message}");
@@ -562,7 +608,7 @@ mod tests {
     #[test]
     fn not_found_is_used_only_at_the_root() {
         let dir = app(&["page.rs", "not_found.rs", "docs/not_found.rs", "docs/page.rs"]);
-        let code = generate_from(dir.path());
+        let code = generate_from(dir.path(), false);
         assert_eq!(code.matches(".fallback(").count(), 1);
         assert!(lines(&code).contains(&"router = router.fallback(not_found_0::page);"));
         assert!(!code.contains("not_found_docs"));
@@ -572,7 +618,7 @@ mod tests {
     #[test]
     fn directory_without_page_has_no_route_but_children_do() {
         let dir = app(&["page.rs", "blog/[slug]/page.rs", "(group)/about/page.rs"]);
-        let code = generate_from(dir.path());
+        let code = generate_from(dir.path(), false);
         let routes: Vec<&str> = code.lines().filter(|l| l.starts_with("//   ")).collect();
         assert_eq!(routes, ["//   GET /", "//   GET /about", "//   GET /blog/{slug}"]);
         assert!(!code.contains(r#".route("/blog","#));
@@ -590,7 +636,7 @@ mod tests {
     #[test]
     fn two_pages_at_one_url_fail_naming_both_files() {
         let dir = app(&["about/page.rs", "(group)/about/page.rs"]);
-        let error = std::panic::catch_unwind(|| generate_from(dir.path())).unwrap_err();
+        let error = std::panic::catch_unwind(|| generate_from(dir.path(), false)).unwrap_err();
         let message = error.downcast_ref::<String>().unwrap();
         assert!(message.contains("/about"), "{message}");
         assert!(message.contains(&dir.path().join("about/page.rs").display().to_string()), "{message}");
@@ -600,7 +646,7 @@ mod tests {
     #[test]
     fn group_page_and_root_page_clash() {
         let dir = app(&["page.rs", "(marketing)/page.rs"]);
-        let error = std::panic::catch_unwind(|| generate_from(dir.path())).unwrap_err();
+        let error = std::panic::catch_unwind(|| generate_from(dir.path(), false)).unwrap_err();
         let message = error.downcast_ref::<String>().unwrap();
         assert!(message.contains("the URL /:"), "{message}");
     }
@@ -613,7 +659,7 @@ mod tests {
             "pub async fn page() {}\npub async fn post(\n) {}\npub async fn put<T>() {}\npub async fn poster() {}\nasync fn delete() {}\npub fn patch() {}\n",
         )
         .unwrap();
-        let code = generate_from(dir.path());
+        let code = generate_from(dir.path(), false);
         let lines = lines(&code);
         assert!(lines.contains(
             &r#"router = router.route("/new", ::axum::routing::get(page_2::page).post(page_2::post).put(page_2::put));"#
@@ -656,7 +702,7 @@ mod tests {
             "layout.rs",
             "not_found.rs",
         ]);
-        let code = generate_from(dir.path());
+        let code = generate_from(dir.path(), false);
         assert!(code.contains(r#"pub const FIXED_PATHS: &[&str] = &["/", "/about", "/blog", "/privacy"];"#), "{code}");
         assert!(code.contains("#[allow(dead_code)]\npub const FIXED_PATHS"));
         assert!(code.contains("pub fn crawl(origin: &str) -> ::sorta_next::crawl::Crawl {"), "{code}");
@@ -666,7 +712,56 @@ mod tests {
     #[test]
     fn fixed_paths_is_empty_without_pages() {
         let dir = app(&["layout.rs", "not_found.rs"]);
-        assert!(generate_from(dir.path()).contains("pub const FIXED_PATHS: &[&str] = &[];"));
+        assert!(generate_from(dir.path(), false).contains("pub const FIXED_PATHS: &[&str] = &[];"));
+    }
+
+    #[test]
+    fn named_routes_share_the_fixed_paths_and_have_deterministic_order() {
+        let files = [
+            "(policy)/3-year/terms.v2/page.rs",
+            "not_found.rs",
+            "docs/[...rest]/page.rs",
+            "page.rs",
+            "(marketing)/contact/page.rs",
+            "shop/[id]/reviews/page.rs",
+            "!/page.rs",
+        ];
+        let dir = app(&files);
+        let code = generate_from(dir.path(), true);
+        let plain = generate_from(dir.path(), false);
+        let emitted = code.strip_prefix(&plain).unwrap();
+        assert_eq!(
+            emitted,
+            concat!(
+                "\n/// Named URLs for fixed pages.\n#[allow(dead_code)]\npub mod routes {\n",
+                "    pub const HOME: &str = \"/\";\n",
+                "    pub const __: &str = \"/!\";\n",
+                "    pub const _3_YEAR_TERMS_V2: &str = \"/3-year/terms.v2\";\n",
+                "    pub const CONTACT: &str = \"/contact\";\n",
+                "}\n"
+            )
+        );
+        syn::parse_file(&code).unwrap();
+
+        let reversed: Vec<_> = files.into_iter().rev().collect();
+        let other = app(&reversed);
+        assert!(generate_from(other.path(), true).ends_with(emitted));
+    }
+
+    #[test]
+    fn named_route_collisions_report_both_files_only_when_opted_in() {
+        for (first, second, name) in
+            [("foo-bar/page.rs", "foo/bar/page.rs", "FOO_BAR"), ("page.rs", "home/page.rs", "HOME")]
+        {
+            let dir = app(&[first, second]);
+            assert!(!generate_from(dir.path(), false).contains("pub mod routes"));
+            let error = std::panic::catch_unwind(|| generate_from(dir.path(), true)).unwrap_err();
+            let text = error.downcast_ref::<String>().unwrap();
+            assert!(text.contains(&format!("route constant {name}")), "{text}");
+            for file in [first, second] {
+                assert!(text.contains(dir.path().join(file).to_str().unwrap()), "{text}");
+            }
+        }
     }
 
     #[test]

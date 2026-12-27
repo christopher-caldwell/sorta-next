@@ -5,6 +5,8 @@ All crates in this repository (<https://github.com/christopher-caldwell/sorta-ne
 
 ## Unreleased
 
+- Opt-in `sorta_next_build::generate_with_routes` exposes named constants for fixed page
+  URLs and reports both source files when their names collide.
 - `testing::check_assets` verifies an embedded asset table through the assembled router,
   checking status, content type, identity encoding and exact bytes.
 

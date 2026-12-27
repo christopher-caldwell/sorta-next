@@ -8,7 +8,7 @@ fn greeting<'a>(name: &'a str, #[default("Hello")] word: &'a str) -> impl Render
 pub async fn page() -> Page {
     Page::new("Hello", rsx! {
         <Greeting name="world" />
-        <p><a href="/about">"About"</a> " " <button type="button" data-greet>"Greet"</button></p>
+        <p><a href=(crate::app::routes::ABOUT)>"About"</a> " " <button type="button" data-greet>"Greet"</button></p>
     })
     .head(rsx! { <script type="module" src=(crate::scripts::HELLO)></script> })
 }
