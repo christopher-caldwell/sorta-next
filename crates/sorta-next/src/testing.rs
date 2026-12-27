@@ -18,6 +18,8 @@ use axum::{
 
 use crate::Fetched;
 
+mod assets;
+pub use assets::check_assets;
 #[cfg(feature = "export")]
 mod exports;
 #[cfg(feature = "export")]

@@ -3,6 +3,11 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
+## Unreleased
+
+- `testing::check_assets` verifies an embedded asset table through the assembled router,
+  checking status, content type, identity encoding and exact bytes.
+
 ## 0.0.7 (2026-12-26)
 
 - `export::Routes::require_paths` checks the plan before clearing the previous export.

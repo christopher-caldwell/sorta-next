@@ -37,6 +37,13 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     #[tokio::test]
+    async fn embedded_assets_are_served() {
+        let router = super::router();
+        sorta_next::testing::check_assets(&router, super::scripts::ASSETS).await.unwrap();
+        sorta_next::testing::check_assets(&router, super::styles::ASSETS).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn home_renders_in_the_layout() {
         let page = sorta_next::testing::get(&super::router(), "/").await;
         assert_eq!(page.status, 200);

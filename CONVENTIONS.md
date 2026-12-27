@@ -1061,6 +1061,7 @@ async fn privacy() {
 | `internal_links(html)` | Every `href`, `src` and `srcset` URL starting with `/`, deduplicated, in order. |
 | `check_links(&router, pages, exceptions)` | Requests every `internal_links` URL on the listed pages. See below. |
 | `check_exports(&served, paths, Some(&rendered)).await.unwrap()` | Checks exported responses through the assembled router. Also requires the `export` feature. |
+| `check_assets(&router, scripts::ASSETS).await.unwrap()` | Checks that every embedded asset is served through the assembled router. |
 | `check_script_imports(scripts::ASSETS).unwrap()` | Parses the embedded ES modules with Node.js and checks local static imports and re-exports. |
 
 `get`, `post_form` and `send` panic when the answer is a `Page` that did not come through
@@ -1074,6 +1075,11 @@ the check is that the page went through the generated router, not that a layout 
   The server may return the original when an encoding is unavailable. Pass a second router
   without file serving to compare repeatable bodies and content types, or `None` to omit
   that comparison. Use offline fixtures since fallback handlers can run.
+- **Embedded assets.** Pass the assembled router and one complete build table per call,
+  such as `scripts::ASSETS` or `styles::ASSETS`. Each GET requests identity encoding and
+  must return 200 with the declared content type and exact embedded bytes. Failures are
+  listed by path. This helper needs only `testing`. Keep import and page-specific checks
+  alongside it, and use offline fixtures since fallback handlers can run.
 - **Scripts.** Only tests that call `check_script_imports` need `node` on PATH with
   `--experimental-vm-modules` (tested on Node 22). No npm install. It resolves `./`, `../`
   and root-relative imports against the generated URLs, including side-effect imports
