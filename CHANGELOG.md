@@ -5,6 +5,9 @@ All crates in this repository (<https://github.com/christopher-caldwell/sorta-ne
 
 ## Unreleased
 
+- Opt-in `image::Image` renders escaped image markup from app-provided URLs, with
+  a single typed list of density or width candidates.
+
 - `tailwind_with_fonts` and `stylesheet_with_fonts` validate local font declarations and
   generate CSS and opt-in preload links for existing public font URLs. Font paths resolve
   under `static/` by default, with an explicit file override for custom hosting.

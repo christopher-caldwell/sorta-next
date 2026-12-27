@@ -55,6 +55,7 @@ pub mod crawl;
 pub mod export;
 pub mod exported;
 mod fetch;
+pub mod image;
 pub mod metadata;
 mod negotiate;
 pub mod route_params;

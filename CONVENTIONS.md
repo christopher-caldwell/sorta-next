@@ -607,6 +607,34 @@ use crate::components::Card;                 // a tag is a bare name: import it 
   A browser runs a module once per URL, however many tags name it, so a page with three
   forms loads the script once. `examples/notes`'s `NoteForm` is the example.
 
+### Responsive images
+
+Use `sorta_next::image::Image::new(src, alt, width, height)` for a lazy image with a
+fallback URL. Pass `""` for decorative alt text. Set `eager` and `high_priority`
+independently when needed, and set `class` or `style` for placement.
+
+```rust,ignore
+use sorta_next::image::{Candidates, Image};
+
+let hero = Image {
+    candidates: Some(Candidates::Widths(&[(small_url, 640), (large_url, 1280)])),
+    sizes: Some("100vw"),
+    eager: true,
+    high_priority: true,
+    ..Image::new(large_url, "A guide dog in training", 1280, 720)
+};
+let hero = hero.render()?;
+let page = rsx! { <header>(hero)</header> };
+```
+
+Use `Candidates::Density(&[(one_url, 1.0), (two_url, 2.0)])` for density choices.
+Each list requires positive, unique descriptors and pre-escaped URL tokens (for example,
+use `%20` for a space in a URL). Supply nonblank `sizes` only for width candidates.
+`render()` checks the declaration and escapes HTML attributes. For an app-owned
+`<picture>`, use `candidates.srcset()?` in an RSX attribute on `<source>` to reuse the
+same list. The app selects and authorizes URLs, sets the sizes and media rules, and
+provides the image files.
+
 ## rsx syntax
 
 HTML tags, with these differences from HTML and JSX:
