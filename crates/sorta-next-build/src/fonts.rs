@@ -5,7 +5,7 @@ use std::{
     fmt::Write as _,
     fs::{self, File},
     io::Read as _,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -40,12 +40,25 @@ impl Format {
     }
 }
 
-/// A local file and the public path the site already serves it at.
+/// A public font path and the local file that supplies it.
 #[derive(Clone, Copy, Debug)]
 pub struct Source<'a> {
-    pub file: &'a str,
-    pub url: &'a str,
-    pub format: Format,
+    url: &'a str,
+    format: Format,
+    file: Option<&'a str>,
+}
+
+impl<'a> Source<'a> {
+    /// Use the file under `static/` corresponding to this root-relative URL.
+    pub const fn new(url: &'a str, format: Format) -> Self {
+        Self { url, format, file: None }
+    }
+
+    /// Override the crate-relative file for a site that serves the URL from another location.
+    pub const fn with_file(mut self, file: &'a str) -> Self {
+        self.file = Some(file);
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -152,18 +165,24 @@ pub(crate) fn generate(root: &Path, faces: &[Face<'_>]) -> Result<Generated, Str
             if !valid_url(source.url) {
                 return Err(format!("{}: invalid local font URL {:?}", context(), source.url));
             }
-            let path = Path::new(source.file);
-            if path.as_os_str().is_empty() || path.is_absolute() || source.file.chars().any(char::is_control) {
-                return Err(format!("{}: expected a crate-relative font file, got {:?}", context(), source.file));
-            }
+            let file = if let Some(file) = source.file {
+                let path = Path::new(file);
+                if matches!(path.components().next(), None | Some(Component::Prefix(_) | Component::RootDir))
+                    || file.chars().any(char::is_control)
+                {
+                    return Err(format!("{}: expected a crate-relative font file, got {file:?}", context()));
+                }
+                root.join(path)
+            } else {
+                root.join("static").join(&source.url[1..])
+            };
             let mime = source.format.mime();
-            if let Some(other) = urls.insert(source.url, (source.file, mime))
-                && other != (source.file, mime)
+            if let Some((previous, previous_mime)) = urls.insert(source.url, (file.clone(), mime))
+                && (previous != file || previous_mime != mime)
             {
-                return Err(format!("font URL {:?} names both {:?} and {:?}", source.url, other.0, source.file));
+                return Err(format!("conflicting sources for font URL {:?}: {previous:?} and {file:?}", source.url));
             }
-            if checked.insert((source.file, mime)) {
-                let file = root.join(path);
+            if checked.insert((file.clone(), mime)) {
                 check_file(&file, source.format)?;
                 out.files.insert(file);
             }
@@ -236,12 +255,11 @@ fn valid_unicode_range(range: &str) -> bool {
 mod tests {
     use super::*;
 
-    const LATIN: Source<'static> =
-        Source { file: "static/latin.woff2", url: "/_astro/family-latin.4821.woff2", format: Format::Woff2 };
-    const FALLBACK: Source<'static> =
-        Source { file: "static/latin.woff", url: "/_astro/family-latin.8521.woff", format: Format::Woff };
-    const VARIABLE: Source<'static> =
-        Source { file: "static/var.woff2", url: "/fonts/family-var.woff2", format: Format::Woff2Variations };
+    const LATIN_FILE: &str = "static/_astro/family-latin.4821.woff2";
+    const VARIABLE_FILE: &str = "static/fonts/family-var.woff2";
+    const LATIN: Source<'static> = Source::new("/_astro/family-latin.4821.woff2", Format::Woff2);
+    const FALLBACK: Source<'static> = Source::new("/_astro/family-latin.8521.woff", Format::Woff);
+    const VARIABLE: Source<'static> = Source::new("/fonts/family-var.woff2", Format::Woff2Variations);
     const SUBSET: Face<'static> = Face {
         family: "Local Family",
         sources: &[LATIN, FALLBACK],
@@ -254,9 +272,14 @@ mod tests {
 
     fn files() -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
-        fs::create_dir(root.path().join("static")).unwrap();
-        for source in [LATIN, FALLBACK, VARIABLE] {
-            fs::write(root.path().join(source.file), source.format.signature()).unwrap();
+        for (file, format) in [
+            (LATIN_FILE, Format::Woff2),
+            ("static/_astro/family-latin.8521.woff", Format::Woff),
+            (VARIABLE_FILE, Format::Woff2Variations),
+        ] {
+            let path = root.path().join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, format.signature()).unwrap();
         }
         root
     }
@@ -319,26 +342,48 @@ mod tests {
     #[test]
     fn refuses_missing_or_mislabeled_files_and_ambiguous_urls() {
         let root = files();
-        fs::remove_file(root.path().join(LATIN.file)).unwrap();
+        fs::remove_file(root.path().join(LATIN_FILE)).unwrap();
         let missing = generate(root.path(), &[SUBSET]).err().unwrap();
-        assert!(missing.contains(LATIN.file) && missing.contains("could not read local font"), "{missing}");
-        fs::write(root.path().join(LATIN.file), b"wOFF").unwrap();
+        assert!(missing.contains(LATIN_FILE) && missing.contains("could not read local font"), "{missing}");
+        fs::write(root.path().join(LATIN_FILE), b"wOFF").unwrap();
         let wrong = generate(root.path(), &[SUBSET]).err().unwrap();
-        assert!(wrong.contains(LATIN.file) && wrong.contains("does not match format woff2"), "{wrong}");
-        fs::write(root.path().join(LATIN.file), b"wOF2").unwrap();
-        let conflicting = Source { url: LATIN.url, ..VARIABLE };
+        assert!(wrong.contains(LATIN_FILE) && wrong.contains("does not match format woff2"), "{wrong}");
+        fs::write(root.path().join(LATIN_FILE), b"wOF2").unwrap();
+        let conflicting = LATIN.with_file(VARIABLE_FILE);
         let other = Face { sources: &[conflicting], ..SUBSET };
         let error = generate(root.path(), &[SUBSET, other]).err().unwrap();
-        assert!(error.contains(LATIN.url) && error.contains(LATIN.file) && error.contains(VARIABLE.file), "{error}");
+        assert!(error.contains(LATIN.url) && error.contains(LATIN_FILE) && error.contains(VARIABLE_FILE), "{error}");
+    }
+
+    #[test]
+    fn explicit_mappings_use_the_resolved_file_for_watch_paths_and_deduplication() {
+        let root = files();
+        let same_file = [LATIN.with_file(LATIN_FILE)];
+        let same_url = Face { sources: &same_file, ..SUBSET };
+        let generated = generate(root.path(), &[SUBSET, same_url]).unwrap();
+        assert_eq!(generated.files.len(), 2);
+        assert_eq!(generated.preloads.matches("<link").count(), 1);
+
+        let custom = [Source::new("/custom.woff2", Format::Woff2).with_file(VARIABLE_FILE)];
+        let face = Face { sources: &custom, ..SUBSET };
+        let generated = generate(root.path(), &[face]).unwrap();
+        assert_eq!(generated.files, BTreeSet::from([root.path().join(VARIABLE_FILE)]));
+        assert!(generated.css.contains(r#"url("/custom.woff2")"#));
+        assert!(generated.preloads.contains(r#"href="/custom.woff2""#));
     }
 
     #[test]
     fn validates_local_urls_and_unicode_ranges_before_generating_markup() {
         let root = files();
         for url in ["https://example.test/f.woff", "//cdn.test/f.woff", "/../f.woff", "/f\".woff"] {
-            let sources = [Source { url, ..LATIN }];
+            let sources = [Source::new(url, Format::Woff2).with_file(LATIN_FILE)];
             let face = Face { sources: &sources, ..SUBSET };
             assert!(generate(root.path(), &[face]).err().unwrap().contains("invalid local font URL"), "{url}");
+        }
+        for file in ["", "/outside.woff2", "font.woff2\n"] {
+            let sources = [LATIN.with_file(file)];
+            let face = Face { sources: &sources, ..SUBSET };
+            assert!(generate(root.path(), &[face]).err().unwrap().contains("expected a crate-relative font file"));
         }
         for range in ["U+12G", "U+999-100", "U+110000", "U+?1", "U+??; @import"] {
             assert!(!valid_unicode_range(range), "{range}");

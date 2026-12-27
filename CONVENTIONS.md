@@ -1258,11 +1258,7 @@ use sorta_next_build::fonts::{Display, Face, Format, Source, Style, Weight};
 fn main() {
     sorta_next_build::tailwind_with_fonts("styles/app.css", &[Face {
         family: "Example Variable",
-        sources: &[Source {
-            file: "static/fonts/example-latin.woff2",
-            url: "/fonts/example-latin.woff2",
-            format: Format::Woff2,
-        }],
+        sources: &[Source::new("/fonts/example-latin.woff2", Format::Woff2)],
         weight: Weight::Range(100, 900),
         style: Style::Normal,
         display: Display::Swap,
@@ -1272,11 +1268,13 @@ fn main() {
 }
 ```
 
-Keep serving the fonts at their existing URLs. Use crate-relative files and literal
-root-relative URLs with ASCII letters, digits, hyphens, underscores, periods, or tildes
-in each segment. The build checks that files exist and match the WOFF or WOFF2 signature,
-and Cargo watches them for changes. Use a separate face per subset or weight, and list
-fallback formats in CSS preference order when needed.
+Keep serving the fonts at their existing URLs. `Source::new("/fonts/example-latin.woff2", …)`
+uses `static/fonts/example-latin.woff2` under the crate. For a custom serving layout, add
+`.with_file("assets/example-latin.woff2")` with the crate-relative file path.
+Use literal root-relative URLs with ASCII letters, digits, hyphens, underscores, periods,
+or tildes in each segment. The build checks the resolved files and their WOFF or WOFF2
+signatures, and Cargo watches them for changes. Use a separate face per subset or weight
+and list fallback formats in CSS preference order when needed.
 
 Put `(crate::styles::FONT_PRELOADS)` in the root layout's head where the links belong.
 Only faces with `preload: true` request one. The first source supplies the URL and
