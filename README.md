@@ -30,12 +30,12 @@ Rust 1.88 or later.
 ```toml
 # Cargo.toml
 [dependencies]
-sorta-next = "0.0.7"
+sorta-next = "0.0.8"
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [build-dependencies]
-sorta-next-build = "0.0.7"
+sorta-next-build = "0.0.8"
 ```
 
 ```rust

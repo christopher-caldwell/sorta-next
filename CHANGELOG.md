@@ -3,7 +3,7 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
-## Unreleased
+## 0.0.8 (2026-12-27)
 
 - Opt-in `scripts::render` combines external scripts declared by pages and layouts,
   deduplicates identical declarations and reports conflicts before rendering.

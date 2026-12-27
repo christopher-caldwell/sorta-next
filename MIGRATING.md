@@ -389,3 +389,14 @@ build time and `Dir::require_paths` at startup. Leave dynamic routes out of the 
 For an offline test of the assembled router, use `testing::check_exports`.
 Only the optional `testing::check_script_imports` check needs Node.js.
 See CONVENTIONS.md for these checks and the standalone `Crawl::security_txt` response.
+
+## Upgrading from 0.0.7 to 0.0.8
+
+Update both `sorta-next` and `sorta-next-build` to `0.0.8`, including any test
+dependency. Run `cargo update -p sorta-next -p sorta-next-build` and rebuild any
+export with the new binary. Existing `generate()` calls continue to work.
+
+Adopt the new helpers individually. See CONVENTIONS.md for generated route names,
+metadata, scripts and sitemap paths. Remove matching raw tags when adopting the
+renderers. Check public redirects before changing sitemap aliases. Keep an
+independent list of required pages when generating navigation links.
