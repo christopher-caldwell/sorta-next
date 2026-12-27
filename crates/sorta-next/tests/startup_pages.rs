@@ -60,9 +60,8 @@ async fn limit(State(page): State<Bytes>, request: Request, next: Next) -> Respo
 /// `main.rs`'s `site()`, as the recipe writes it.
 async fn site(state: AppState) -> Router {
     let pages = app_router().with_state(state);
-    let too_many = sorta_next::fetch(&pages, "/too-many-requests").await;
-    assert_eq!(too_many.status, StatusCode::TOO_MANY_REQUESTS, "the page answers its own status");
-    pages.layer(from_fn_with_state(too_many.body, limit))
+    let too_many = sorta_next::fetch_html(&pages, "/too-many-requests", StatusCode::TOO_MANY_REQUESTS).await.unwrap();
+    pages.layer(from_fn_with_state(too_many, limit))
 }
 
 #[tokio::test]
@@ -86,11 +85,16 @@ async fn fetch_request_sends_headers_so_a_page_that_negotiates_answers_as_for_a_
     };
     // A fallback that answers JSON to a client that asks for it, as a site's 404 may.
     let router = Router::new().fallback(|headers: HeaderMap| async move {
-        let json = headers.get(header::ACCEPT).is_some_and(|accept| accept == "application/json");
-        match json {
-            true => (StatusCode::NOT_FOUND, [(header::CONTENT_TYPE, "application/json")], "{\"error\":\"not found\"}")
-                .into_response(),
-            false => (StatusCode::NOT_FOUND, "not found").into_response(),
+        match headers.get(header::ACCEPT).and_then(|value| value.to_str().ok()) {
+            Some("application/json") => {
+                (StatusCode::NOT_FOUND, [(header::CONTENT_TYPE, "application/json")], "{\"error\":\"not found\"}")
+                    .into_response()
+            }
+            Some("text/html") => {
+                assert_eq!(headers[header::ACCEPT_ENCODING], "identity");
+                (StatusCode::NOT_FOUND, [(header::CONTENT_TYPE, "text/html")], "<h1>Branded 404</h1>").into_response()
+            }
+            _ => (StatusCode::NOT_FOUND, "not found").into_response(),
         }
     });
     let plain = sorta_next::fetch(&router, "/x").await;
@@ -99,4 +103,51 @@ async fn fetch_request_sends_headers_so_a_page_that_negotiates_answers_as_for_a_
     let json = sorta_next::fetch_request(&router, request).await;
     assert_eq!((json.status, json.text().as_str()), (StatusCode::NOT_FOUND, "{\"error\":\"not found\"}"));
     assert_eq!(json.headers[header::CONTENT_TYPE], "application/json");
+    let html = sorta_next::fetch_html(&router, "/x", StatusCode::NOT_FOUND).await.unwrap();
+    assert_eq!(html, "<h1>Branded 404</h1>");
+}
+
+#[tokio::test]
+async fn checked_html_reports_unusable_templates_by_path() {
+    const HTML: [(header::HeaderName, &str); 1] = [(header::CONTENT_TYPE, "text/html; charset=utf-8")];
+    let router = Router::new()
+        .route(
+            "/template",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "Text/HTML; charset=UTF-8"), (header::CONTENT_ENCODING, "Identity")],
+                    "<h1>Slow down</h1>",
+                )
+            }),
+        )
+        .route("/status", get(|| async { (StatusCode::NOT_FOUND, HTML, "<h1>Wrong status</h1>") }))
+        .route("/redirect", get(|| async { axum::response::Redirect::temporary("/template") }))
+        .route("/not-html", get(|| async { ([(header::CONTENT_TYPE, "text/htmlx")], "Not HTML") }))
+        .route("/empty", get(|| async { (HTML, " \t\n") }))
+        .route(
+            "/encoded",
+            get(|| async {
+                ([(header::CONTENT_TYPE, "text/html"), (header::CONTENT_ENCODING, "identity, gzip")], "encoded")
+            }),
+        )
+        .route(
+            "/broken",
+            get(|| async {
+                let failed =
+                    futures_util::stream::once(async { Err::<Bytes, _>(std::io::Error::other("read failed")) });
+                (HTML, Body::from_stream(failed))
+            }),
+        );
+    assert_eq!(sorta_next::fetch_html(&router, "/template", StatusCode::OK).await.unwrap(), "<h1>Slow down</h1>");
+    for (path, reason) in [
+        ("/status", "expected 200 OK, got 404 Not Found"),
+        ("/redirect", "expected 200 OK, got 307 Temporary Redirect"),
+        ("/not-html", "expected Content-Type text/html"),
+        ("/empty", "empty HTML body"),
+        ("/encoded", "expected identity encoding"),
+        ("/broken", "could not read the HTML body"),
+    ] {
+        let error = sorta_next::fetch_html(&router, path, StatusCode::OK).await.unwrap_err();
+        assert_eq!(error, format!("{path}: {reason}"));
+    }
 }

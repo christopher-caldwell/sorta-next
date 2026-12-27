@@ -27,10 +27,12 @@ use axum::{
 use crate::{
     Prerender,
     exported::{Bypass, MARKER_FILE, MARKER_TEXT, file_path, page_dir, read_marker},
+    fetch::{checked_html, html_request},
 };
 
 /// Brotli's best quality, and its largest window (4 MiB) that common decoders accept.
 const BROTLI_QUALITY: u32 = 11;
+const NOT_FOUND_FILE: &str = "404.html";
 const BROTLI_WINDOW: u32 = 22;
 
 /// What to export: the URL of every page to visit, and the extra fixed routes to write as files.
@@ -52,6 +54,7 @@ pub struct Routes {
     pages: Vec<String>,
     files: Vec<String>,
     required: Vec<String>,
+    not_found: Option<String>,
 }
 
 impl Routes {
@@ -74,6 +77,13 @@ impl Routes {
     /// for `robots.txt`, `sitemap.xml` and `security.txt`: see [`Routes`].
     pub fn file(mut self, path: &str) -> Self {
         self.files.push(path.to_owned());
+        self
+    }
+
+    /// Fetch a stable HTML response that answers 404 at `path` and write its bytes to
+    /// `404.html` for the app's static fallback. The artifact is separate from exported URLs.
+    pub fn not_found(mut self, path: &str) -> Self {
+        self.not_found = Some(path.to_owned());
         self
     }
 }
@@ -99,6 +109,8 @@ pub struct Report {
     pub written: Vec<Written>,
     /// Pages not marked `.prerender()`: they stay rendered per request.
     pub skipped: Vec<Skipped>,
+    /// The byte length of the optional `404.html` fallback artifact.
+    pub not_found_bytes: Option<usize>,
 }
 
 /// One page or file [`export`] wrote, with the size of each file in bytes.
@@ -155,6 +167,9 @@ impl fmt::Display for Report {
                 page.path, page.status, page.bytes
             )?;
         }
+        if let Some(bytes) = self.not_found_bytes {
+            writeln!(f, "{NOT_FOUND_FILE:<width$}  exported  fallback {bytes} B")?;
+        }
         Ok(())
     }
 }
@@ -168,6 +183,8 @@ pub enum Error {
     UnsafeDir(PathBuf),
     /// Required URLs that would be missing or have an empty HTML body.
     Incomplete(Vec<String>),
+    /// The configured 404 template failed HTML or status validation.
+    InvalidFallback(String),
     /// A page marked `.prerender()`, or a [`Routes::file`], answered something other than 200 OK.
     Status {
         path: String,
@@ -194,6 +211,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Incomplete(paths) => write!(f, "required exports missing or empty: {}", paths.join(", ")),
+            Error::InvalidFallback(message) => write!(f, "404 fallback: {message}"),
             Error::UnsafeDir(dir) => write!(
                 f,
                 "refusing to export into {}: it is not empty and has no valid {MARKER_FILE} file. Export deletes everything in its directory; give it a new or empty one.",
@@ -246,7 +264,9 @@ fn io(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
 ///
 /// Export refuses private or no-store responses, Set-Cookie and X-Robots-Tag. Keep private
 /// routes dynamic and apply common policy outside file serving. The marker, page indexes
-/// and compressed variants are reserved during output validation.
+/// and compressed variants are reserved during output validation. An explicit
+/// [`Routes::not_found`] artifact may come from a `no-store` 404. Only its bytes are saved,
+/// and the app retains responsibility for the outward cache policy.
 ///
 /// `dir` ends up holding this export and nothing else: if it exists, everything in it is
 /// deleted first, but only if an earlier export wrote it (it has the marker file) or it is
@@ -259,6 +279,24 @@ fn io(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
 pub async fn export(router: Router, routes: impl Into<Routes>, dir: &Path) -> Result<Report, Error> {
     let routes = routes.into();
     check_dir(dir)?;
+    let fallback = if let Some(path) = &routes.not_found {
+        if let Some(conflict) = routes.pages.iter().chain(&routes.files).find(|route| {
+            route
+                .strip_prefix('/')
+                .and_then(|path| path.split('/').next())
+                .is_some_and(|name| name.eq_ignore_ascii_case(NOT_FOUND_FILE))
+        }) {
+            return Err(Error::Clash(format!("{conflict} and the {NOT_FOUND_FILE} fallback")));
+        }
+        let mut request = html_request(path).map_err(Error::InvalidFallback)?;
+        request.extensions_mut().insert(Bypass);
+        let response = checked_html(&router, request, StatusCode::NOT_FOUND).await.map_err(Error::InvalidFallback)?;
+        // A branded 404 can have no-store even when its body is a stable template.
+        check_policy(path, &response, true)?;
+        Some(response.body)
+    } else {
+        None
+    };
 
     let mut report = Report::default();
     // (url path, original file, is a file route, body, content type)
@@ -272,7 +310,7 @@ pub async fn export(router: Router, routes: impl Into<Routes>, dir: &Path) -> Re
         } else if response.status != StatusCode::OK {
             return Err(Error::Status { path: path.clone(), status: response.status, file: false });
         } else {
-            check_policy(path, &response)?;
+            check_policy(path, &response, false)?;
             outputs.push((path.clone(), target.join("index.html"), false, response.body, String::new()));
         }
     }
@@ -286,7 +324,7 @@ pub async fn export(router: Router, routes: impl Into<Routes>, dir: &Path) -> Re
         if response.status != StatusCode::OK {
             return Err(Error::Status { path: path.clone(), status: response.status, file: true });
         }
-        check_policy(path, &response)?;
+        check_policy(path, &response, false)?;
         let content_type = content_type(&response);
         outputs.push((path.clone(), target, true, response.body, content_type));
     }
@@ -306,13 +344,16 @@ pub async fn export(router: Router, routes: impl Into<Routes>, dir: &Path) -> Re
         if response.status != StatusCode::OK {
             return Err(Error::Status { path: (*path).to_owned(), status: response.status, file: true });
         }
-        check_policy(path, &response)?;
+        check_policy(path, &response, false)?;
         let content_type = content_type(&response);
         outputs.push(((*path).to_owned(), target, true, response.body, content_type));
     }
     // Reserve every possible output before deleting the last good export. Dir::open
     // treats any index.html as a page at its parent URL.
     let mut taken = HashMap::from([(dir.join(MARKER_FILE), MARKER_FILE)]);
+    if fallback.is_some() {
+        taken.insert(dir.join(NOT_FOUND_FILE), NOT_FOUND_FILE);
+    }
     for (path, original, file, ..) in &outputs {
         if *file && original.file_name().is_some_and(|name| name.eq_ignore_ascii_case("index.html")) {
             return Err(Error::Clash(path.clone()));
@@ -374,10 +415,15 @@ pub async fn export(router: Router, routes: impl Into<Routes>, dir: &Path) -> Re
         }
         report.written.push(written);
     }
+    if let Some(body) = fallback {
+        let path = dir.join(NOT_FOUND_FILE);
+        fs::write(&path, &body).map_err(io(&path))?;
+        report.not_found_bytes = Some(body.len());
+    }
     Ok(report)
 }
 
-fn check_policy(path: &str, response: &crate::Fetched) -> Result<(), Error> {
+fn check_policy(path: &str, response: &crate::Fetched, allow_no_store: bool) -> Result<(), Error> {
     let headers = &response.headers;
     for name in ["set-cookie", "x-robots-tag"] {
         if headers.contains_key(name) {
@@ -388,7 +434,7 @@ fn check_policy(path: &str, response: &crate::Fetched) -> Result<(), Error> {
         if value.to_str().map_or(true, |value| {
             value.split(',').any(|directive| {
                 let name = directive.split('=').next().unwrap_or_default().trim();
-                name.eq_ignore_ascii_case("private") || name.eq_ignore_ascii_case("no-store")
+                name.eq_ignore_ascii_case("private") || (!allow_no_store && name.eq_ignore_ascii_case("no-store"))
             })
         }) {
             return Err(Error::UnsupportedHeader { path: path.to_owned(), name: "cache-control" });

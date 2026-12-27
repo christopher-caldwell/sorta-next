@@ -64,7 +64,7 @@ mod validate;
 
 #[cfg(feature = "compression")]
 pub use compression::{compression, compression_level};
-pub use fetch::{Fetched, fetch, fetch_request};
+pub use fetch::{Fetched, fetch, fetch_html, fetch_request};
 pub use validate::{Validators, validators};
 
 /// Everything a page or component file needs: `use sorta_next::prelude::*;`

@@ -4,7 +4,8 @@
 use axum::{
     Router,
     body::{Body, Bytes, to_bytes},
-    http::{Extensions, HeaderMap, Request, StatusCode},
+    http::{Extensions, HeaderMap, Request, StatusCode, header},
+    response::Response,
 };
 use tower::ServiceExt as _;
 
@@ -58,8 +59,59 @@ pub async fn fetch(router: &Router, path: &str) -> Fetched {
 /// let not_found_json = sorta_next::fetch_request(&router, request).await;
 /// ```
 pub async fn fetch_request(router: &Router, request: Request<Body>) -> Fetched {
-    let response = router.clone().oneshot(request).await.expect("an axum router is infallible");
+    read_body(answer(router, request).await).await.expect("sorta_next::fetch: the response body could not be read")
+}
+
+/// Fetches an HTML template through the router in-process with `Accept: text/html` and
+/// `Accept-Encoding: identity`. Requires the expected status, a `text/html` content type,
+/// and a nonempty unencoded body. Returns only the bytes. The app decides the status and
+/// headers to use when it serves them.
+pub async fn fetch_html(router: &Router, path: &str, expected: StatusCode) -> Result<Bytes, String> {
+    Ok(checked_html(router, html_request(path)?, expected).await?.body)
+}
+
+pub(crate) fn html_request(path: &str) -> Result<Request<Body>, String> {
+    Request::get(path)
+        .header(header::ACCEPT, "text/html")
+        .header(header::ACCEPT_ENCODING, "identity")
+        .body(Body::empty())
+        .map_err(|error| format!("{path:?}: invalid HTML request path ({error})"))
+}
+
+pub(crate) async fn checked_html(
+    router: &Router,
+    request: Request<Body>,
+    expected: StatusCode,
+) -> Result<Fetched, String> {
+    let path = request.uri().to_string();
+    let response = answer(router, request).await;
+    let status = response.status();
+    if status != expected {
+        return Err(format!("{path}: expected {expected}, got {status}"));
+    }
+    let mut types = response.headers().get_all(header::CONTENT_TYPE).iter();
+    let html = types.next().and_then(|value| value.to_str().ok()).is_some_and(|value| {
+        value.split(';').next().is_some_and(|media_type| media_type.trim().eq_ignore_ascii_case("text/html"))
+    });
+    if !html || types.next().is_some() {
+        return Err(format!("{path}: expected Content-Type text/html"));
+    }
+    if !crate::negotiate::identity_encoding(response.headers()) {
+        return Err(format!("{path}: expected identity encoding"));
+    }
+    let page = read_body(response).await.map_err(|_| format!("{path}: could not read the HTML body"))?;
+    if page.body.trim_ascii().is_empty() {
+        return Err(format!("{path}: empty HTML body"));
+    }
+    Ok(page)
+}
+
+async fn answer(router: &Router, request: Request<Body>) -> Response {
+    router.clone().oneshot(request).await.expect("an axum router is infallible")
+}
+
+async fn read_body(response: Response) -> Result<Fetched, axum::Error> {
     let (parts, body) = response.into_parts();
-    let body = to_bytes(body, usize::MAX).await.expect("sorta_next::fetch: the response body could not be read");
-    Fetched { status: parts.status, headers: parts.headers, extensions: parts.extensions, body }
+    let body = to_bytes(body, usize::MAX).await?;
+    Ok(Fetched { status: parts.status, headers: parts.headers, extensions: parts.extensions, body })
 }

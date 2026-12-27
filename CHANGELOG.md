@@ -5,6 +5,8 @@ All crates in this repository (<https://github.com/christopher-caldwell/sorta-ne
 
 ## Unreleased
 
+- `fetch_html` checks the expected status and identity HTML of an in-process request.
+  `export::Routes::not_found` can write a validated `404.html` fallback artifact.
 - Opt-in `sorta_next_build::generate_with_route_builders` generates fallible builders for
   selected single-parameter patterns. `route_params::collect_paths` sorts and validates
   concrete paths from app-supplied records.

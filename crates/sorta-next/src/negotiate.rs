@@ -43,6 +43,13 @@ pub(crate) fn accept_encoding(headers: &HeaderMap) -> &str {
     headers.get(header::ACCEPT_ENCODING).and_then(|value| value.to_str().ok()).unwrap_or("")
 }
 
+/// Whether the response has no non-identity content encoding.
+pub(crate) fn identity_encoding(headers: &HeaderMap) -> bool {
+    headers.get_all(header::CONTENT_ENCODING).iter().all(|value| {
+        value.to_str().is_ok_and(|value| value.split(',').all(|coding| coding.trim().eq_ignore_ascii_case("identity")))
+    })
+}
+
 /// Whether the request's `If-None-Match` matches `etag`.
 pub(crate) fn if_none_match(headers: &HeaderMap, etag: &HeaderValue) -> bool {
     headers.get(header::IF_NONE_MATCH).and_then(|value| value.to_str().ok()).is_some_and(|tags| none_match(tags, etag))

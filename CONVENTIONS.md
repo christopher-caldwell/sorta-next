@@ -1066,27 +1066,28 @@ matters if you pass types between them.
 
 ## A page as bytes at startup
 
-Some answers are not made by a route: the page a rate limiter sends, the 404 a static-file
-fallback serves. Render them once at startup with `sorta_next::fetch`, which sends a GET through
-the router in-process (every layout, the validator, nothing on the network) and returns
-`Fetched { status, headers, extensions, body }`, the body as `Bytes`.
+For a rate limiter or static-file fallback, use `sorta_next::fetch_html` to render a
+template once through the router in-process. It sends a GET with `Accept: text/html`
+and `Accept-Encoding: identity`. Pass the status the template route actually answers:
+`200 OK` for a template route or the actual `404` or `429`. The result is `Bytes`, or
+a path-specific error for an unexpected status, wrong media type, encoding or empty body.
+The app assigns the outward status and headers.
 
 Render them after `with_state`, and hand the bytes to the layer that sends them, as that
 layer's own state. A page can come with its headers: `sorta_next::fetch_request(&pages,
 request)` sends any `Request<Body>` (an `Accept-Language`, a cookie) and returns the same
-`Fetched`, whose `headers` you copy to the answer you send. `fetch(&pages, path)` is a GET
-with none. They never go into `AppState`: the pages need the state to render, so a
-state that holds their output can only be filled in after the router exists (a `OnceLock`,
-a second startup phase, async test helpers).
+`Fetched`, whose `headers` you can use to build the answer. `fetch(&pages, path)` sends a
+GET without headers. The rendered bytes belong to the serving layer's state because the
+pages need `AppState` before rendering.
 
 ```rust
 // main.rs. src/app/too-many-requests/page.rs is a page like any other; it may read the state.
-async fn site(state: AppState) -> axum::Router {
+async fn site(state: AppState) -> Result<axum::Router, String> {
     let pages = app::router(&state).with_state(state.clone());
-    let too_many = sorta_next::fetch(&pages, "/too-many-requests").await.body; // `Bytes`; `.text()` for a String
-    pages
+    let too_many = sorta_next::fetch_html(&pages, "/too-many-requests", StatusCode::TOO_MANY_REQUESTS).await?;
+    Ok(pages
         .merge(api::router().with_state(state))
-        .layer(axum::middleware::from_fn_with_state(too_many, rate_limit))   // the bytes are its state
+        .layer(axum::middleware::from_fn_with_state(too_many, rate_limit)))
 }
 
 async fn rate_limit(State(page): State<Bytes>, request: Request, next: Next) -> Response { ... }
@@ -1097,16 +1098,21 @@ async fn rate_limit(State(page): State<Bytes>, request: Request, next: Next) -> 
 
 - A handler outside `src/app` that answers with the 404 page should be a `page.rs` returning
   `crate::app::not_found().await` (see "A page that may not exist"), not hold the bytes.
-- Fetch through the router with state applied, before compression and
-  `sorta_next::exported::serve`: the bytes are then the uncompressed HTML.
-- `fetch` does not check that the page went through a layout, as the test helpers do: it
-  returns what the router answers. Check the status, as the test does.
+- Fetch through the router with state applied. To use an exported template, fetch through
+  the router that serves the export. The identity request selects uncompressed HTML.
 - The page keeps its route: `GET /too-many-requests` answers what a refused visitor sees,
   with its own status (429, so nothing indexes it). There is no unrouted kind of page, on
   purpose: every page is tested with `get(&router, path)` the same way, and hiding one
   would need a second way to render. If a path really must not answer, refuse it in front
   of the router, after the fetch (a `.layer` in `main.rs` that answers that path with the
   404 bytes).
+
+For a static build, `Routes::new(app::FIXED_PATHS).not_found("/404")` writes a
+`404.html` artifact from a source that answers HTML with status 404. The exporter
+validates it before replacing the last export. The artifact stays out of the exported
+URL index and the sitemap. Point the app's static fallback at the file and keep its
+HTTP 404 status and error cache policy. The source 404 may set `Cache-Control: no-store`.
+Ordinary `Routes::file` still requires 200.
 
 ## Tests
 

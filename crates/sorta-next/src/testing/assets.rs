@@ -38,13 +38,8 @@ async fn check_asset(router: &Router, asset: &Asset) -> Result<(), String> {
     if !content_types.next().is_some_and(|value| value == asset.content_type) || content_types.next().is_some() {
         return Err(format!("expected Content-Type {}", asset.content_type));
     }
-    for encoding in response.headers.get_all(header::CONTENT_ENCODING) {
-        if !encoding
-            .to_str()
-            .is_ok_and(|value| value.split(',').all(|coding| coding.trim().eq_ignore_ascii_case("identity")))
-        {
-            return Err("expected identity encoding".into());
-        }
+    if !crate::negotiate::identity_encoding(&response.headers) {
+        return Err("expected identity encoding".into());
     }
     if response.body.as_ref() != asset.identity {
         return Err("body differs from embedded bytes".into());
