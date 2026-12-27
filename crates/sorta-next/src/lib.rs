@@ -60,6 +60,7 @@ pub mod metadata;
 mod negotiate;
 pub mod redirects;
 pub mod route_params;
+pub mod scripts;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod validate;
@@ -347,6 +348,13 @@ impl Page {
         self
     }
 
+    /// Declare external scripts for an opt-in root layout to place with
+    /// [`scripts::render`]. Repeated calls append in declaration order.
+    pub fn scripts(mut self, scripts: impl IntoIterator<Item = scripts::Script>) -> Self {
+        self.meta.data.get_or_insert_default::<scripts::Declarations>().0.extend(scripts);
+        self
+    }
+
     /// Hands the layouts a typed value, which they read with `meta.get::<T>()`. One value per
     /// type: a later `with` of the same type replaces the earlier one. Use a type of your own
     /// (`struct OgImage(&'static str)`), not a bare `String`, so two values cannot clash.
@@ -442,18 +450,26 @@ impl IntoResponse for Page {
 pub struct Layout {
     html: String,
     head: String,
+    scripts: Vec<scripts::Script>,
 }
 
 impl Layout {
     /// A layout's markup: an `rsx!` block, or anything else renderable.
     pub fn new(html: impl hypertext::Renderable) -> Self {
-        Self { html: html.render().into_inner(), head: String::new() }
+        Self { html: html.render().into_inner(), head: String::new(), scripts: Vec::new() }
     }
 
     /// Adds to the document's `<head>`. Has no effect in the root layout, which writes the
     /// `<head>` itself.
     pub fn head(mut self, head: impl hypertext::Renderable) -> Self {
         self.head.push_str(&head.render().into_inner());
+        self
+    }
+
+    /// Declare external scripts for the root layout, like [`Page::scripts`].
+    /// The root layout passes its own declarations directly to [`scripts::render`].
+    pub fn scripts(mut self, scripts: impl IntoIterator<Item = scripts::Script>) -> Self {
+        self.scripts.extend(scripts);
         self
     }
 }
@@ -488,10 +504,13 @@ async fn wrap(layout: fn(&Meta, &Markup) -> Layout, path: String, response: Resp
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let children = Markup::new(String::from_utf8_lossy(&bytes).into_owned());
-    let Layout { html, head } = layout(meta, &children);
+    let Layout { html, head, scripts } = layout(meta, &children);
     if !head.is_empty() {
         // Hand the addition up to the layouts that wrap this one.
         meta.head.append(&head);
+    }
+    if !scripts.is_empty() {
+        meta.data.get_or_insert_default::<scripts::Declarations>().0.extend(scripts);
     }
     parts.extensions.insert(__private::InApp);
     parts.headers.remove(header::CONTENT_LENGTH);

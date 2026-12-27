@@ -555,6 +555,24 @@ give it a public-safe title. URL and image overrides can be root-relative or abs
 HTTP(S) URLs. The renderer emits its own tags only. Keep custom head tags in the caller
 and remove any duplicate title or sharing tags when opting in.
 
+## Document scripts
+
+Pages and nested layouts can call `.scripts([Script::new(src, placement, kind, loading)])`
+to request external scripts. Use a root-relative or HTTP(S) URL. Repeated calls append.
+The root layout calls `sorta_next::scripts::render(meta, &root_scripts)?` in a fallible
+helper or handles its error before constructing the document. Place `scripts.head`
+inside the head and `scripts.body` where the body scripts should run.
+
+Root declarations come first, followed by page declarations and nested layout declarations
+from the innermost out. The first identical declaration wins. A URL with a different
+placement, kind or loading setting reports a conflict across the whole document. Classic
+scripts support default timing, defer or async. Modules use default timing (deferred)
+or async. Explicit defer on a module is an error.
+
+Place `meta.head`, module preloads and any app-owned script markup separately. Only typed
+declarations participate in deduplication. The application owns CSP, vendor configuration,
+consent, attribution and any client behavior.
+
 ## Exact redirects
 
 Build a `sorta_next::redirects::Table` once with the app's old paths, using

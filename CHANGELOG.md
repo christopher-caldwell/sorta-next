@@ -5,6 +5,9 @@ All crates in this repository (<https://github.com/christopher-caldwell/sorta-ne
 
 ## Unreleased
 
+- Opt-in `scripts::render` combines external scripts declared by pages and layouts,
+  deduplicates identical declarations and reports conflicts before rendering.
+
 - Opt-in `redirects::Table` validates one-hop exact redirects and resolves GET and HEAD
   with explicit status and query policies. Sites retain their HTTP serving policy.
 
