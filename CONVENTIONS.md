@@ -1348,6 +1348,13 @@ Only faces with `preload: true` request one. The first source supplies the URL a
 MIME type, with `crossorigin` for anonymous font loading. Shared URLs emit one link.
 The helpers generate into `OUT_DIR` and leave font hosting to the app.
 
+If another tool owns the stylesheet build, call
+`sorta_next_build::fonts::generate(root, &faces)` after resolving the fonts' public URLs.
+Give the CSS from `generated.css()` to that asset pipeline and place
+`generated.preloads()` in the document head. Use `generated.files()` to track
+the font inputs. The generator validates the sources and leaves bundling and file
+watching to the caller.
+
 ## Adding sorta-next to a project
 
 A site depends on two crates from crates.io, as in "Starting a site": `sorta-next` and,

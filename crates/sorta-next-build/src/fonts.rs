@@ -1,4 +1,5 @@
-//! Local font declarations for [`crate::tailwind_with_fonts`] and [`crate::stylesheet_with_fonts`].
+//! Local font declarations for [`crate::tailwind_with_fonts`], [`crate::stylesheet_with_fonts`],
+//! and asset pipelines that call [`generate`] directly.
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -119,13 +120,37 @@ pub struct Face<'a> {
     pub preload: bool,
 }
 
-pub(crate) struct Generated {
+/// Font CSS and preload links produced from validated local sources.
+#[derive(Debug)]
+pub struct Generated {
     pub(crate) css: String,
     pub(crate) preloads: String,
     pub(crate) files: BTreeSet<PathBuf>,
 }
 
-pub(crate) fn generate(root: &Path, faces: &[Face<'_>]) -> Result<Generated, String> {
+impl Generated {
+    /// The generated `@font-face` rules in declaration order.
+    pub fn css(&self) -> &str {
+        &self.css
+    }
+
+    /// The deduplicated HTML preload links, ready to include in a document head.
+    pub fn preloads(&self) -> &str {
+        &self.preloads
+    }
+
+    /// The resolved local font files, for tracking inputs in the caller's build.
+    pub fn files(&self) -> impl Iterator<Item = &Path> {
+        self.files.iter().map(PathBuf::as_path)
+    }
+}
+
+/// Validate local font sources and generate CSS and optional preload markup.
+///
+/// Source paths are resolved relative to `root`. A source with no explicit file
+/// mapping resolves under `root/static` using its public URL. Pass the generated
+/// CSS and markup to the existing asset pipeline for bundling and serving.
+pub fn generate(root: &Path, faces: &[Face<'_>]) -> Result<Generated, String> {
     let mut out = Generated { css: String::new(), preloads: String::new(), files: BTreeSet::new() };
     let mut urls = HashMap::new();
     let mut checked = HashSet::new();
