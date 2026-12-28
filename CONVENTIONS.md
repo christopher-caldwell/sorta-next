@@ -548,12 +548,13 @@ its own alt text and dimensions.
 `Field::Omit` suppresses a value without falling back. Set `canonical` and `og_url`
 independently. Use `.noindex()` to control indexing and sitemap discovery, and set
 `Overrides::nofollow` to ask crawlers to avoid following links. The renderer combines
-both directives in one robots tag when needed. A page with only `nofollow` remains
-eligible for the sitemap. For a private page, explicitly
-omit any inherited description, canonical and sharing channels it should leave out, and
-give it a public-safe title. URL and image overrides can be root-relative or absolute
-HTTP(S) URLs. The renderer emits its own tags only. Keep custom head tags in the caller
-and remove any duplicate title or sharing tags when opting in.
+both directives in one robots tag when needed. Use `Site::render_with_explicit_robots`
+to write both choices out on every page, including `index, follow` for the defaults.
+A page with only `nofollow` remains eligible for the sitemap. For a private page,
+explicitly omit any inherited description, canonical and sharing channels it should leave
+out, and give it a public-safe title. URL and image overrides can be root-relative or
+absolute HTTP(S) URLs. The renderer emits its own tags only. Keep custom head tags in
+the caller and remove any duplicate title or sharing tags when opting in.
 
 ## Document scripts
 

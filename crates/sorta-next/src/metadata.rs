@@ -101,6 +101,17 @@ impl Site<'_> {
     /// Panics on an invalid configured origin or URL. Pass trusted configuration and
     /// explicit publication choices, particularly for private and personalized pages.
     pub fn render(&self, origin: &str, meta: &Meta) -> Markup {
+        self.render_with_robots(origin, meta, false)
+    }
+
+    /// Render the same metadata as [`Self::render`], with both indexing and link-following
+    /// directives written out in one robots tag, such as `index, follow` or `noindex, follow`.
+    /// The choices still come from [`Meta::noindex`] and [`Overrides::nofollow`].
+    pub fn render_with_explicit_robots(&self, origin: &str, meta: &Meta) -> Markup {
+        self.render_with_robots(origin, meta, true)
+    }
+
+    fn render_with_robots(&self, origin: &str, meta: &Meta, explicit_robots: bool) -> Markup {
         let origin = site_origin(origin);
         let default_overrides = Overrides::default();
         let overrides = meta.get::<Overrides>().unwrap_or(&default_overrides);
@@ -122,8 +133,11 @@ impl Site<'_> {
         let twitter = self.twitter_card.zip(overrides.twitter.resolve(Some(&default_social)));
         let robots = match (meta.noindex, overrides.nofollow) {
             (true, true) => Some("noindex, nofollow"),
+            (true, false) if explicit_robots => Some("noindex, follow"),
             (true, false) => Some("noindex"),
+            (false, true) if explicit_robots => Some("index, nofollow"),
             (false, true) => Some("nofollow"),
+            (false, false) if explicit_robots => Some("index, follow"),
             (false, false) => None,
         };
 
