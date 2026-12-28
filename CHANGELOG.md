@@ -3,6 +3,11 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
+## Unreleased
+
+- Custom asset pipelines can call `sorta_next_build::fonts::generate` to validate local
+  font sources and get the CSS, preload markup and resolved input paths.
+
 ## 0.0.8 (2026-12-27)
 
 - Opt-in `scripts::render` combines external scripts declared by pages and layouts,
