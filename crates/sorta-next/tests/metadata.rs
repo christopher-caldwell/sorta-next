@@ -2,6 +2,7 @@ use axum::{
     Router,
     body::Body,
     http::{Request, StatusCode, header},
+    response::IntoResponse,
     routing::get,
 };
 use sorta_next::{
@@ -203,4 +204,27 @@ async fn nofollow_alone_does_not_exclude_a_page_from_the_sitemap() {
     let xml = sitemap.text();
     assert!(xml.contains("<loc>https://example.test/share</loc>"), "{xml}");
     assert!(!xml.contains("<loc>https://example.test/private</loc>"), "{xml}");
+}
+
+#[test]
+fn explicit_robots_writes_both_directives_without_changing_other_tags() {
+    let cases = [
+        (false, false, None, "index, follow"),
+        (true, false, Some("noindex"), "noindex, follow"),
+        (false, true, Some("nofollow"), "index, nofollow"),
+        (true, true, Some("noindex, nofollow"), "noindex, nofollow"),
+    ];
+    let tag = |directives: &str| format!(r#"<meta name="robots" content="{directives}">"#);
+    for (noindex, nofollow, implicit_directives, explicit_directives) in cases {
+        let page = Page::new("Sharing", "").with(Overrides { nofollow, ..Default::default() });
+        let page = if noindex { page.noindex() } else { page };
+        let response = page.into_response();
+        let meta = response.extensions().get::<Meta>().unwrap();
+        let implicit = SITE.render(ORIGIN, meta).render().into_inner();
+        let explicit = SITE.render_with_explicit_robots(ORIGIN, meta).render().into_inner();
+
+        let explicit_tag = tag(explicit_directives);
+        assert_eq!(explicit.matches(&explicit_tag).count(), 1, "{explicit}");
+        assert_eq!(explicit.replace(&explicit_tag, &implicit_directives.map(tag).unwrap_or_default()), implicit);
+    }
 }

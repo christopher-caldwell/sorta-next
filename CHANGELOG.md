@@ -3,6 +3,11 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
+## Unreleased
+
+- `metadata::Site::render_with_explicit_robots` writes out both indexing and link-following
+  directives, including `index, follow` for the defaults.
+
 ## 0.0.9 (2026-12-28)
 
 - Custom asset pipelines can call `sorta_next_build::fonts::generate` to validate local
