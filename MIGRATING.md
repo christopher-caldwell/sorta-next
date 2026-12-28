@@ -400,3 +400,12 @@ Adopt the new helpers individually. See CONVENTIONS.md for generated route names
 metadata, scripts and sitemap paths. Remove matching raw tags when adopting the
 renderers. Check public redirects before changing sitemap aliases. Keep an
 independent list of required pages when generating navigation links.
+
+## Upgrading from 0.0.8 to 0.0.9
+
+Update both `sorta-next` and `sorta-next-build` to `0.0.9`, including any test
+dependency. Run `cargo update -p sorta-next -p sorta-next-build` and rebuild any
+export with the new binary. Existing font declarations need no changes.
+
+Custom asset pipelines can call `sorta_next_build::fonts::generate` to obtain
+validated CSS, preload markup, and input paths for their existing local font URLs.
