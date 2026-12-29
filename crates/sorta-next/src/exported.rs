@@ -254,6 +254,13 @@ impl Dir {
         &self.path
     }
 
+    /// The indexed identity file for an exported URL, if present. Use this when
+    /// another serving layer needs the same artifact, such as a branded 404.
+    pub fn original_file(&self, path: &str) -> Option<&Path> {
+        let entry = self.entries.get(path)?;
+        entry.files.last().map(|file| file.path.as_path())
+    }
+
     /// The URL paths it answers, sorted: pages and extra routes.
     pub fn paths(&self) -> Vec<String> {
         let mut paths: Vec<String> = self.entries.keys().cloned().collect();
