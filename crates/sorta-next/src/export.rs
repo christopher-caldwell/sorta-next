@@ -282,6 +282,8 @@ fn io(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
 /// and compressed variants are reserved during output validation. An explicit
 /// [`Routes::not_found`] or [`Routes::not_found_from_page`] template may come from a
 /// `no-store` 404. The app retains responsibility for the outward cache policy.
+/// When reusing an indexed 404 page, output names must also be distinct on
+/// case-insensitive filesystems.
 ///
 /// `dir` ends up holding this export and nothing else: if it exists, everything in it is
 /// deleted first, but only if an earlier export wrote it (it has the marker file) or it is
@@ -396,6 +398,23 @@ pub async fn export(router: Router, routes: impl Into<Routes>, dir: &Path) -> Re
         for parent in name.ancestors().skip(1) {
             if let Some(other) = taken.get(parent) {
                 return Err(Error::Clash(format!("{other} and {path}")));
+            }
+        }
+    }
+    if matches!(fallback, Some((Some(_), _))) {
+        // An earlier write can determine a directory's spelling on a case-insensitive
+        // filesystem. Check ancestors as well as files so the exact URL stays indexed.
+        let mut spellings = HashMap::new();
+        for name in taken.keys() {
+            for component in name.ancestors().take_while(|component| *component != dir) {
+                let key = component.as_os_str().to_ascii_lowercase();
+                if let Some(previous) = spellings.insert(key, component)
+                    && previous != component
+                {
+                    let previous = previous.strip_prefix(dir).expect("an output path");
+                    let component = component.strip_prefix(dir).expect("an output path");
+                    return Err(Error::Clash(format!("{} and {}", previous.display(), component.display())));
+                }
             }
         }
     }

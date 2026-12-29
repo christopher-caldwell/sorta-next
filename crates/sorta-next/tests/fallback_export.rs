@@ -77,6 +77,29 @@ async fn a_bad_reused_404_leaves_the_previous_export_intact() {
     }
 }
 
+#[tokio::test]
+async fn a_case_conflict_with_the_reused_404_leaves_the_previous_export_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let routes = export::Routes::new(&["/404.html"]).not_found_from_page("/missing-template", "/404.html");
+    let original = || aliased_site(true, FALLBACK.to_owned(), FALLBACK.to_owned());
+    export::export(original(), routes.clone(), dir.path()).await.unwrap();
+    let changed = "<p>A new branded error page</p>".to_owned();
+
+    for (conflict, is_page) in
+        [("/404.HTML", true), ("/404.HTML", false), ("/404.HTML/extra", false), ("/404.html/index.html.BR", false)]
+    {
+        let router = aliased_site(true, changed.clone(), changed.clone())
+            .route(conflict, get(|| async { (axum::Extension(sorta_next::Prerender), HTML, "<p>Another page</p>") }));
+        let plan = if is_page {
+            export::Routes::new(&["/404.html", conflict]).not_found_from_page("/missing-template", "/404.html")
+        } else {
+            routes.clone().file(conflict)
+        };
+        assert!(matches!(export::export(router, plan, dir.path()).await, Err(export::Error::Clash(_))), "{conflict}");
+        assert_eq!(std::fs::read_to_string(dir.path().join("404.html/index.html")).unwrap(), FALLBACK);
+    }
+}
+
 fn site() -> Router {
     let pages = Router::new()
         .route("/", get(|| async { Page::new("Home", rsx! { <h1>"Home"</h1> }).prerender() }))
