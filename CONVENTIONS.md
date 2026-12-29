@@ -1182,6 +1182,12 @@ URL index and the sitemap. Point the app's static fallback at the file and keep 
 HTTP 404 status and error cache policy. The source 404 may set `Cache-Control: no-store`.
 Ordinary `Routes::file` still requires 200.
 
+If the same HTML is also a public 200 page, declare that page in the export and use
+`Routes::not_found_from_page("/missing-template", "/404.html")`. The exporter checks
+the 404 template against the planned page before writing. `Dir::original_file("/404.html")`
+gives the indexed artifact path to an app's fallback. The ordinary page export supplies
+the identity file and the Brotli and gzip copies where smaller.
+
 ## Tests
 
 A site's tests live in `src/tests.rs`, declared in `main.rs` as `#[cfg(test)] mod tests;`.

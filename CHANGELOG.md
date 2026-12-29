@@ -3,6 +3,12 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
+## Unreleased
+
+- `Routes::not_found_from_page` validates a 404 template against a public exported page
+  before writing. A static fallback can reuse that page and its compressed copies
+  through `exported::Dir::original_file`.
+
 ## 0.0.10 (2026-12-28)
 
 - `metadata::Site::render_with_explicit_robots` writes out both indexing and link-following

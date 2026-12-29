@@ -54,7 +54,13 @@ pub struct Routes {
     pages: Vec<String>,
     files: Vec<String>,
     required: Vec<String>,
-    not_found: Option<String>,
+    not_found: Option<NotFound>,
+}
+
+#[derive(Clone, Debug)]
+struct NotFound {
+    template: String,
+    exported_page: Option<String>,
 }
 
 impl Routes {
@@ -83,7 +89,16 @@ impl Routes {
     /// Fetch a stable HTML response that answers 404 at `path` and write its bytes to
     /// `404.html` for the app's static fallback. The artifact is separate from exported URLs.
     pub fn not_found(mut self, path: &str) -> Self {
-        self.not_found = Some(path.to_owned());
+        self.not_found = Some(NotFound { template: path.to_owned(), exported_page: None });
+        self
+    }
+
+    /// Reuse an exported 200 page and its compressed variants for the static 404.
+    /// Before replacing an export, check that `template` answers 404 HTML and that
+    /// its bytes match the planned `.prerender()` page at `page`. No separate file
+    /// is written. The app serves the same artifact using its own 404 policy.
+    pub fn not_found_from_page(mut self, template: &str, page: &str) -> Self {
+        self.not_found = Some(NotFound { template: template.to_owned(), exported_page: Some(page.to_owned()) });
         self
     }
 }
@@ -265,8 +280,10 @@ fn io(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
 /// Export refuses private or no-store responses, Set-Cookie and X-Robots-Tag. Keep private
 /// routes dynamic and apply common policy outside file serving. The marker, page indexes
 /// and compressed variants are reserved during output validation. An explicit
-/// [`Routes::not_found`] artifact may come from a `no-store` 404. Only its bytes are saved,
-/// and the app retains responsibility for the outward cache policy.
+/// [`Routes::not_found`] or [`Routes::not_found_from_page`] template may come from a
+/// `no-store` 404. The app retains responsibility for the outward cache policy.
+/// When reusing an indexed 404 page, output names must also be distinct on
+/// case-insensitive filesystems.
 ///
 /// `dir` ends up holding this export and nothing else: if it exists, everything in it is
 /// deleted first, but only if an earlier export wrote it (it has the marker file) or it is
@@ -279,21 +296,23 @@ fn io(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
 pub async fn export(router: Router, routes: impl Into<Routes>, dir: &Path) -> Result<Report, Error> {
     let routes = routes.into();
     check_dir(dir)?;
-    let fallback = if let Some(path) = &routes.not_found {
-        if let Some(conflict) = routes.pages.iter().chain(&routes.files).find(|route| {
-            route
-                .strip_prefix('/')
-                .and_then(|path| path.split('/').next())
-                .is_some_and(|name| name.eq_ignore_ascii_case(NOT_FOUND_FILE))
-        }) {
+    let fallback = if let Some(NotFound { template, exported_page }) = &routes.not_found {
+        if exported_page.is_none()
+            && let Some(conflict) = routes.pages.iter().chain(&routes.files).find(|route| {
+                route
+                    .strip_prefix('/')
+                    .and_then(|path| path.split('/').next())
+                    .is_some_and(|name| name.eq_ignore_ascii_case(NOT_FOUND_FILE))
+            })
+        {
             return Err(Error::Clash(format!("{conflict} and the {NOT_FOUND_FILE} fallback")));
         }
-        let mut request = html_request(path).map_err(Error::InvalidFallback)?;
+        let mut request = html_request(template).map_err(Error::InvalidFallback)?;
         request.extensions_mut().insert(Bypass);
         let response = checked_html(&router, request, StatusCode::NOT_FOUND).await.map_err(Error::InvalidFallback)?;
         // A branded 404 can have no-store even when its body is a stable template.
-        check_policy(path, &response, true)?;
-        Some(response.body)
+        check_policy(template, &response, true)?;
+        Some((exported_page.as_deref(), response.body))
     } else {
         None
     };
@@ -348,10 +367,19 @@ pub async fn export(router: Router, routes: impl Into<Routes>, dir: &Path) -> Re
         let content_type = content_type(&response);
         outputs.push(((*path).to_owned(), target, true, response.body, content_type));
     }
+    if let Some((Some(page), fallback_body)) = &fallback {
+        let (_, _, _, body, _) = outputs
+            .iter()
+            .find(|(path, _, file, ..)| !file && path == page)
+            .ok_or_else(|| Error::InvalidFallback(format!("{page} is not a prerendered page in this export")))?;
+        if body != fallback_body {
+            return Err(Error::InvalidFallback(format!("{page} HTML differs from the rendered 404")));
+        }
+    }
     // Reserve every possible output before deleting the last good export. Dir::open
     // treats any index.html as a page at its parent URL.
     let mut taken = HashMap::from([(dir.join(MARKER_FILE), MARKER_FILE)]);
-    if fallback.is_some() {
+    if matches!(fallback, Some((None, _))) {
         taken.insert(dir.join(NOT_FOUND_FILE), NOT_FOUND_FILE);
     }
     for (path, original, file, ..) in &outputs {
@@ -370,6 +398,23 @@ pub async fn export(router: Router, routes: impl Into<Routes>, dir: &Path) -> Re
         for parent in name.ancestors().skip(1) {
             if let Some(other) = taken.get(parent) {
                 return Err(Error::Clash(format!("{other} and {path}")));
+            }
+        }
+    }
+    if matches!(fallback, Some((Some(_), _))) {
+        // An earlier write can determine a directory's spelling on a case-insensitive
+        // filesystem. Check ancestors as well as files so the exact URL stays indexed.
+        let mut spellings = HashMap::new();
+        for name in taken.keys() {
+            for component in name.ancestors().take_while(|component| *component != dir) {
+                let key = component.as_os_str().to_ascii_lowercase();
+                if let Some(previous) = spellings.insert(key, component)
+                    && previous != component
+                {
+                    let previous = previous.strip_prefix(dir).expect("an output path");
+                    let component = component.strip_prefix(dir).expect("an output path");
+                    return Err(Error::Clash(format!("{} and {}", previous.display(), component.display())));
+                }
             }
         }
     }
@@ -415,7 +460,7 @@ pub async fn export(router: Router, routes: impl Into<Routes>, dir: &Path) -> Re
         }
         report.written.push(written);
     }
-    if let Some(body) = fallback {
+    if let Some((None, body)) = fallback {
         let path = dir.join(NOT_FOUND_FILE);
         fs::write(&path, &body).map_err(io(&path))?;
         report.not_found_bytes = Some(body.len());

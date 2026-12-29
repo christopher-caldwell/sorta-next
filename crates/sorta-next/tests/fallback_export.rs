@@ -1,3 +1,5 @@
+use std::io::Read;
+
 use axum::{
     Router,
     extract::Request,
@@ -10,6 +12,93 @@ use tower_http::services::{ServeDir, ServeFile};
 
 const FALLBACK: &str = "<!doctype html><title>Example</title><h1>Example page not found</h1>";
 const HTML: [(header::HeaderName, &str); 1] = [(header::CONTENT_TYPE, "text/html; charset=utf-8")];
+
+fn aliased_site(prerender: bool, alias_body: String, fallback_body: String) -> Router {
+    Router::new()
+        .route(
+            "/404.html",
+            get(move || async move {
+                if prerender {
+                    (axum::Extension(sorta_next::Prerender), HTML, alias_body).into_response()
+                } else {
+                    (HTML, alias_body).into_response()
+                }
+            }),
+        )
+        .fallback(move || async move { (StatusCode::NOT_FOUND, HTML, fallback_body) })
+}
+
+#[tokio::test]
+async fn the_404_can_share_an_indexed_page_and_its_compressed_files() {
+    let body = "<p>Example page not found</p>".repeat(60);
+    let dir = tempfile::tempdir().unwrap();
+    let routes = export::Routes::new(&["/404.html"]).not_found_from_page("/missing-template", "/404.html");
+    let report = export::export(aliased_site(true, body.clone(), body.clone()), routes, dir.path()).await.unwrap();
+    assert!(report.not_found_bytes.is_none());
+    assert!(!dir.path().join("404.html").is_file());
+
+    let index = exported::Dir::open(dir.path()).unwrap();
+    let original = index.original_file("/404.html").unwrap();
+    assert_eq!(original, dir.path().join("404.html/index.html"));
+    assert!(index.original_file("/missing-template").is_none());
+    let mut decoded = Vec::new();
+    let br = std::fs::File::open(original.with_file_name("index.html.br")).unwrap();
+    brotli::Decompressor::new(br, 4096).read_to_end(&mut decoded).unwrap();
+    assert_eq!(decoded, body.as_bytes());
+    decoded.clear();
+    let gzip = std::fs::File::open(original.with_file_name("index.html.gz")).unwrap();
+    flate2::read::GzDecoder::new(gzip).read_to_end(&mut decoded).unwrap();
+    assert_eq!(decoded, body.as_bytes());
+
+    let files = ServeDir::new(dir.path()).not_found_service(ServeFile::new(original));
+    let app = index.serve(Router::new().fallback_service(files));
+    let direct = fetch(&app, "/404.html").await;
+    let missing = fetch(&app, "/unrecognized").await;
+    assert_eq!(direct.status, StatusCode::OK);
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(direct.body, missing.body);
+    assert_eq!(direct.text(), body);
+}
+
+#[tokio::test]
+async fn a_bad_reused_404_leaves_the_previous_export_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let routes = export::Routes::new(&["/404.html"]).not_found_from_page("/missing-template", "/404.html");
+    let body = FALLBACK.to_owned();
+    export::export(aliased_site(true, body.clone(), body.clone()), routes.clone(), dir.path()).await.unwrap();
+    for (router, message) in [
+        (aliased_site(true, "<h1>Different</h1>".into(), body.clone()), "HTML differs from the rendered 404"),
+        (aliased_site(false, body.clone(), body), "is not a prerendered page in this export"),
+    ] {
+        let error = export::export(router, routes.clone(), dir.path()).await.unwrap_err();
+        assert!(matches!(error, export::Error::InvalidFallback(_)));
+        assert!(error.to_string().ends_with(message), "{error}");
+        assert_eq!(std::fs::read_to_string(dir.path().join("404.html/index.html")).unwrap(), FALLBACK);
+    }
+}
+
+#[tokio::test]
+async fn a_case_conflict_with_the_reused_404_leaves_the_previous_export_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let routes = export::Routes::new(&["/404.html"]).not_found_from_page("/missing-template", "/404.html");
+    let original = || aliased_site(true, FALLBACK.to_owned(), FALLBACK.to_owned());
+    export::export(original(), routes.clone(), dir.path()).await.unwrap();
+    let changed = "<p>A new branded error page</p>".to_owned();
+
+    for (conflict, is_page) in
+        [("/404.HTML", true), ("/404.HTML", false), ("/404.HTML/extra", false), ("/404.html/index.html.BR", false)]
+    {
+        let router = aliased_site(true, changed.clone(), changed.clone())
+            .route(conflict, get(|| async { (axum::Extension(sorta_next::Prerender), HTML, "<p>Another page</p>") }));
+        let plan = if is_page {
+            export::Routes::new(&["/404.html", conflict]).not_found_from_page("/missing-template", "/404.html")
+        } else {
+            routes.clone().file(conflict)
+        };
+        assert!(matches!(export::export(router, plan, dir.path()).await, Err(export::Error::Clash(_))), "{conflict}");
+        assert_eq!(std::fs::read_to_string(dir.path().join("404.html/index.html")).unwrap(), FALLBACK);
+    }
+}
 
 fn site() -> Router {
     let pages = Router::new()
