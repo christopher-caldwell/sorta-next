@@ -409,3 +409,13 @@ export with the new binary. Existing font declarations need no changes.
 
 Custom asset pipelines can call `sorta_next_build::fonts::generate` to obtain
 validated CSS, preload markup, and input paths for their existing local font URLs.
+
+## Upgrading from 0.0.9 to 0.0.10
+
+Update both `sorta-next` and `sorta-next-build` to `0.0.10`, then rebuild any
+export with the new binary. Existing metadata calls keep their output.
+
+A layout that publishes paired directives can use
+`metadata::Site::render_with_explicit_robots`. The page's `.noindex()` still
+controls indexing and sitemap eligibility, and `Overrides::nofollow` still
+controls whether crawlers should follow links.

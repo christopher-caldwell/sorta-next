@@ -3,7 +3,7 @@
 All crates in this repository (<https://github.com/christopher-caldwell/sorta-next>: `sorta-next`, `sorta-next-build`,
 `sorta-next-macros`, `sorta-next-rsx`) share one version and are released together.
 
-## Unreleased
+## 0.0.10 (2026-12-28)
 
 - `metadata::Site::render_with_explicit_robots` writes out both indexing and link-following
   directives, including `index, follow` for the defaults.
