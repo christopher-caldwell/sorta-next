@@ -739,7 +739,7 @@ dependencies = [
 
 [[package]]
 name = "sorta-next"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "axum",
  "brotli",
@@ -760,7 +760,7 @@ dependencies = [
 
 [[package]]
 name = "sorta-next-build"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "brotli",
  "flate2",
@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "sorta-next-macros"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -780,7 +780,7 @@ dependencies = [
 
 [[package]]
 name = "sorta-next-rsx"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "html-escape",
  "proc-macro2",
