@@ -419,3 +419,12 @@ A layout that publishes paired directives can use
 `metadata::Site::render_with_explicit_robots`. The page's `.noindex()` still
 controls indexing and sitemap eligibility, and `Overrides::nofollow` still
 controls whether crawlers should follow links.
+
+## Upgrading from 0.0.10 to 0.0.11
+
+Update `sorta-next` and `sorta-next-build` to `0.0.11`, then rebuild the export.
+
+When the same branded error page has a direct public URL, register that page and the
+rendered 404 template with `Routes::not_found_from_page`. Use `exported::Dir::original_file`
+with the public URL to locate the shared file for the fallback service. The service
+still sets the HTTP 404 status and cache policy for unknown paths.
